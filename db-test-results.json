@@ -1,0 +1,18 @@
+[dotenv@17.3.1] injecting env (2) from .env.local -- tip: ⚙️  specify custom .env file path with { path: '/custom/path/.env' }
+[
+  {
+    "table": "sessions",
+    "success": false,
+    "error": "Could not find the table 'public.sessions' in the schema cache"
+  },
+  {
+    "table": "questions",
+    "success": false,
+    "error": "Could not find the table 'public.questions' in the schema cache"
+  },
+  {
+    "table": "responses",
+    "success": false,
+    "error": "Could not find the table 'public.responses' in the schema cache"
+  }
+]

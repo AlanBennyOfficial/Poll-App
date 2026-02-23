@@ -1,7 +1,8 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  /* config options here */
+  // Allows any device on your local Wi-Fi to connect to the dev server
+  allowedDevOrigins: [".*"],
 };
 
 export default nextConfig;
