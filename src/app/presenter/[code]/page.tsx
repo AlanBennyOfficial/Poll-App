@@ -1,4 +1,4 @@
-import PresenterView from '@/components/PresenterView'
+import PresenterHub from '@/components/PresenterHub'
 
 interface PageProps {
     params: Promise<{ code: string }>
@@ -6,5 +6,5 @@ interface PageProps {
 
 export default async function PresenterPage({ params }: PageProps) {
     const resolvedParams = await params
-    return <PresenterView code={resolvedParams.code} />
+    return <PresenterHub code={resolvedParams.code} />
 }
