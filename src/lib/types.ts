@@ -1,8 +1,9 @@
-export type QuestionType = 'poll' | 'word_cloud' | 'q_and_a';
+export type QuestionType = 'poll' | 'word_cloud' | 'q_and_a' | 'info' | 'image';
 
 export interface Session {
     id: string;
     code: string;
+    active_question_id: string | null;
     created_at: string;
 }
 

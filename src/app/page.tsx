@@ -1,141 +1,104 @@
 'use client'
 
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
-import { motion } from 'framer-motion'
-import { ArrowRight, PlayCircle, Sparkles } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
+import AudienceView from '@/components/AudienceView'
+import { Loader2 } from 'lucide-react'
+
+// Hardcoded explicit session code for this event
+const EVENT_CODE = 'BCA26'
 
 export default function Home() {
-  const [code, setCode] = useState('')
-  const [loading, setLoading] = useState(false)
+  const [loading, setLoading] = useState(true)
+  const [showLogin, setShowLogin] = useState(false)
+  const [password, setPassword] = useState('')
   const router = useRouter()
 
-  const handleJoin = (e: React.FormEvent) => {
+  useEffect(() => {
+    const initGlobalSession = async () => {
+      // Check if our event session exists
+      const { data: sessionData } = await supabase
+        .from('sessions')
+        .select('*')
+        .eq('code', EVENT_CODE)
+        .single()
+
+      if (!sessionData) {
+        // Initial generation if doesn't exist
+        const { data: newSession } = await supabase
+          .from('sessions')
+          .insert({ code: EVENT_CODE })
+          .select()
+          .single()
+
+        if (newSession) {
+          // Create default presentation slides
+          await supabase.from('questions').insert([
+            { session_id: newSession.id, title: 'Welcome to BCA Farewell \'26!', type: 'info', options: ['Get ready to celebrate our incredible journey together. 🎓\nTake out your phones and join the fun!'], is_active: false },
+            { session_id: newSession.id, title: 'A Look Back At Our Campus', type: 'image', options: ['https://images.unsplash.com/photo-1541339907198-e08756dedf3f?ixlib=rb-4.0.3&auto=format&fit=crop&w=1200&q=80'], is_active: false },
+            { session_id: newSession.id, title: 'How are you feeling about graduation today?', type: 'poll', options: ['Excited! 🎓', 'Nervous 😬', 'Sad to leave 😢', 'Ready for the world 🚀'], is_active: false },
+            { session_id: newSession.id, title: 'Describe your college experience in ONE word', type: 'word_cloud', options: null, is_active: false },
+            { session_id: newSession.id, title: 'Any final Q&A for the faculty?', type: 'q_and_a', options: null, is_active: false }
+          ])
+        }
+      }
+      setLoading(false)
+    }
+
+    initGlobalSession()
+  }, [])
+
+  const handlePresenterLogin = (e: React.FormEvent) => {
     e.preventDefault()
-    if (code.length === 6) {
-      router.push(`/${code}`)
+    if (password === 'admin') {
+      router.push(`/presenter/${EVENT_CODE}`)
+    } else {
+      alert('Incorrect password')
     }
   }
 
-  const handleCreateDemo = async () => {
-    setLoading(true)
-    const newCode = Math.floor(100000 + Math.random() * 900000).toString()
-
-    // Create session
-    const { data: sessionData, error: sessionError } = await supabase
-      .from('sessions')
-      .insert({ code: newCode })
-      .select()
-      .single()
-
-    if (sessionError || !sessionData) {
-      console.error("Failed to create session:", sessionError?.message || 'Unknown error')
-      alert("Error: Please connect a valid Supabase project via environment variables before creating a demo session.")
-      setLoading(false)
-      return
-    }
-
-    // Create demo questions
-    await supabase.from('questions').insert([
-      {
-        session_id: sessionData.id,
-        title: 'How are you feeling about graduation today?',
-        type: 'poll',
-        options: ['Excited! 🎓', 'Nervous 😬', 'Sad to leave 😢', 'Ready for the real world 🚀'],
-        is_active: true
-      },
-      {
-        session_id: sessionData.id,
-        title: 'Describe your college experience in ONE word',
-        type: 'word_cloud',
-        options: null,
-        is_active: false
-      }
-    ])
-
-    // Redirect to presenter dashboard
-    router.push(`/presenter/${newCode}`)
+  if (loading) {
+    return (
+      <div className="min-h-screen bg-slate-950 flex flex-col items-center justify-center">
+        <h2 className="text-5xl md:text-7xl lg:text-[10rem] font-black text-transparent bg-clip-text bg-gradient-to-br from-indigo-300 to-fuchsia-300 drop-shadow-[0_0_50px_rgba(217,70,239,0.3)] px-4 leading-normal pb-4 text-center tracking-tighter">Chao, Legends!</h2>
+      </div>
+    )
   }
 
   return (
-    <div className="min-h-screen bg-background flex flex-col items-center justify-center p-6 relative overflow-hidden">
-      {/* Decorative blobs */}
-      <div className="absolute top-[-10%] left-[-10%] w-96 h-96 bg-primary/20 rounded-full mix-blend-screen filter blur-[100px] animate-blob" />
-      <div className="absolute bottom-[-10%] right-[-10%] w-96 h-96 bg-secondary/20 rounded-full mix-blend-screen filter blur-[100px] animate-blob animation-delay-2000" />
+    <div className="min-h-screen flex flex-col relative bg-slate-950 overflow-hidden">
+      <div className="flex-1">
+        <AudienceView code={EVENT_CODE} />
+      </div>
 
-      <main className="z-10 w-full max-w-lg mx-auto flex flex-col items-center">
-        <motion.div
-          initial={{ y: -50, opacity: 0 }}
-          animate={{ y: 0, opacity: 1 }}
-          transition={{ duration: 0.8, type: "spring" }}
-          className="text-center mb-12"
-        >
-          <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full border border-white/10 bg-white/5 backdrop-blur-md mb-8">
-            <Sparkles className="w-4 h-4 text-primary" />
-            <span className="text-sm font-semibold tracking-wide text-white/80 uppercase">Farewell 2026 Edition</span>
-          </div>
-          <h1 className="text-6xl font-black tracking-tight mb-4 drop-shadow-2xl text-white">
-            Live <span className="gradient-text">Feedback</span>
-          </h1>
-          <p className="text-xl text-slate-400 font-medium max-w-md mx-auto">
-            Interactive polls and word clouds for the ultimate presentation experience.
-          </p>
-        </motion.div>
-
-        <motion.div
-          initial={{ y: 50, opacity: 0 }}
-          animate={{ y: 0, opacity: 1 }}
-          transition={{ duration: 0.8, delay: 0.2, type: "spring" }}
-          className="w-full bg-surface/50 backdrop-blur-xl p-8 rounded-3xl border border-white/10 shadow-2xl space-y-8"
-        >
-          <form onSubmit={handleJoin} className="space-y-4">
-            <label className="block text-sm font-bold tracking-wide text-slate-400 uppercase">
-              Join as Audience
-            </label>
-            <div className="relative">
+      {/* Discreet Presenter Footer Login */}
+      <footer className="fixed bottom-0 left-0 w-full p-2 flex justify-end z-[100] pointer-events-none">
+        <div className="group relative pointer-events-auto">
+          {!showLogin ? (
+            <button
+              onClick={() => setShowLogin(true)}
+              className="hidden md:block text-sm md:text-base tracking-widest font-bold text-slate-600 hover:text-slate-300 transition-colors uppercase p-3"
+            >
+              Presenter Login
+            </button>
+          ) : (
+            <form onSubmit={handlePresenterLogin} className="flex gap-2 p-2 bg-black/50 backdrop-blur-md rounded-xl border border-white/10 shadow-2xl mr-2 mb-2 animate-in slide-in-from-bottom-5">
               <input
-                type="text"
-                placeholder="Enter 6-digit code"
-                value={code}
-                onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                className="w-full bg-background border border-white/20 px-6 py-5 rounded-2xl text-2xl font-black text-center tracking-[0.5em] focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/50 transition-all placeholder:text-slate-600 placeholder:tracking-normal placeholder:font-medium placeholder:text-lg"
+                autoFocus
+                type="password"
+                value={password}
+                onChange={e => setPassword(e.target.value)}
+                className="bg-white/10 px-3 py-1.5 rounded-lg text-sm text-white outline-none focus:ring-2 focus:ring-indigo-500 placeholder:text-white/30"
+                placeholder="Password..."
               />
-              <motion.button
-                whileHover={{ scale: 1.05 }}
-                whileTap={{ scale: 0.95 }}
-                type="submit"
-                disabled={code.length !== 6}
-                className="absolute right-3 top-1/2 -translate-y-1/2 bg-white text-black p-3 rounded-xl disabled:opacity-0 transition-all shadow-xl"
-              >
-                <ArrowRight className="w-6 h-6" />
-              </motion.button>
-            </div>
-          </form>
-
-          <div className="relative py-4">
-            <div className="absolute inset-0 flex items-center">
-              <div className="w-full border-t border-white/10"></div>
-            </div>
-            <div className="relative flex justify-center text-sm">
-              <span className="bg-[#151e2e] px-4 text-slate-500 font-bold uppercase tracking-wider rounded-full">Or</span>
-            </div>
-          </div>
-
-          <motion.button
-            whileHover={{ scale: 1.02 }}
-            whileTap={{ scale: 0.98 }}
-            onClick={handleCreateDemo}
-            disabled={loading}
-            className="w-full gradient-bg group p-1 rounded-2xl transition-all"
-          >
-            <div className="bg-surface/90 backdrop-blur group-hover:bg-transparent transition-all p-5 rounded-xl flex items-center justify-center gap-3 font-bold text-lg text-white">
-              <PlayCircle className="w-6 h-6" />
-              {loading ? 'Creating Demo...' : 'Host a Presentation'}
-            </div>
-          </motion.button>
-        </motion.div>
-      </main>
+              <button type="submit" className="bg-indigo-600 hover:bg-indigo-500 px-4 py-1.5 rounded-lg text-sm font-bold text-white transition-colors">
+                Login
+              </button>
+            </form>
+          )}
+        </div>
+      </footer>
     </div>
   )
 }
