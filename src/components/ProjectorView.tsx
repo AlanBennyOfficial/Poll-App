@@ -144,7 +144,7 @@ export default function ProjectorView({ code }: { code: string }) {
         // High frequency flush to DOM directly, totally avoiding React re-renders for emojis
         reactionTimerRef.current = setInterval(() => {
             if (reactionQueueRef.current.length === 0) return
-            
+
             const container = document.getElementById('reactions-container')
             if (!container) return
 
@@ -162,7 +162,7 @@ export default function ProjectorView({ code }: { code: string }) {
                 // Give it a random drift and rotation
                 const drift = (Math.random() - 0.5) * 100 // pixels
                 const rot = (Math.random() - 0.5) * 60 // degrees
-                
+
                 el.className = 'absolute bottom-0 right-0 text-[4rem] md:text-[5rem] drop-shadow-[0_0_15px_rgba(0,0,0,0.3)] pointer-events-none z-[100]'
                 el.style.setProperty('--drift', `${drift}px`)
                 el.style.setProperty('--rot', `${rot}deg`)
@@ -347,9 +347,9 @@ export default function ProjectorView({ code }: { code: string }) {
     const createTruthOrLiePoll = async (currentQuestionTitle: string, questionAnswer: string) => {
         if (!session) return;
         broadcastFocus(null);
-        
+
         const title = `"${Math.max(questionAnswer.length, 0) > 30 ? questionAnswer.slice(0, 30) + '...' : questionAnswer}" - Truth or Lie?`
-        
+
         const { data } = await supabase.from('questions').insert({
             session_id: session.id,
             title,
@@ -651,13 +651,13 @@ export default function ProjectorView({ code }: { code: string }) {
                                 &quot;{focusedR.answer}&quot;
                             </p>
                             <div className="flex gap-8 mt-12">
-                                <button 
+                                <button
                                     onClick={() => createTruthOrLiePoll(activeQuestion!.title, focusedR.answer)}
                                     className="bg-fuchsia-600 hover:bg-fuchsia-500 text-white font-black text-3xl py-6 px-12 rounded-3xl transition"
                                 >
                                     Start Truth or Lie Poll
                                 </button>
-                                <button 
+                                <button
                                     onClick={() => broadcastFocus(null)}
                                     className="bg-slate-600 hover:bg-slate-500 text-white font-black text-3xl py-6 px-12 rounded-3xl transition"
                                 >
