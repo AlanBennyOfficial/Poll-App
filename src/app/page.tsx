@@ -51,7 +51,7 @@ export default function Home() {
 
   const handlePresenterLogin = (e: React.FormEvent) => {
     e.preventDefault()
-    if (password === 'admin') {
+    if (password === 'Nipe@2026') {
       router.push(`/presenter/${EVENT_CODE}`)
     } else {
       alert('Incorrect password')
