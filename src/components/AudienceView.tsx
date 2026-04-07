@@ -85,7 +85,7 @@ export default function AudienceView({ code }: { code: string }) {
             .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'sessions' }, (payload) => {
                 if (payload.new.id === session.id) {
                     setSession(payload.new as Session)
-                    let activeQ = questionsRef.current.find(q => q.id === payload.new.active_question_id)
+                    const activeQ = questionsRef.current.find(q => q.id === payload.new.active_question_id)
 
                     if (!activeQ && payload.new.active_question_id) {
                         supabase.from('questions').select('*').eq('id', payload.new.active_question_id).single().then(({ data }) => {
@@ -222,7 +222,7 @@ export default function AudienceView({ code }: { code: string }) {
                                 spiral="archimedean"
                                 padding={5}
                                 random={() => 0.5}
-                                fill={(d: any, i: number) => COLORS[i % COLORS.length]}
+                                fill={(_: unknown, i: number) => COLORS[i % COLORS.length]}
                             />
                         ) : (
                             <p className="opacity-50 font-bold">Waiting for input...</p>

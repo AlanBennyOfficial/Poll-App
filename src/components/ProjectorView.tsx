@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect, useMemo } from 'react'
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import { supabase } from '@/lib/supabase'
 import { motion, AnimatePresence } from 'framer-motion'
 import { Loader2, Users, LayoutDashboard, MessageSquare } from 'lucide-react'
@@ -16,42 +16,49 @@ const DOT_RADIUS = 14
 const DOT_GAP = 6
 const DOT_SPACING = DOT_RADIUS * 2 + DOT_GAP
 
-// Mentimeter-style dot cluster chart component
+// Maximum number of emoji reactions visible on screen at once
+const MAX_VISIBLE_REACTIONS = 30
+// How long each reaction lives on screen (ms)
+const REACTION_LIFETIME = 4000
+// Minimum interval between processing batched reactions (ms)
+const REACTION_BATCH_INTERVAL = 100
+// Response batching interval (ms) — batch DB inserts into one state update
+const RESPONSE_BATCH_INTERVAL = 200
+
+// Mentimeter-style dot cluster chart component — uses CSS transitions instead of per-dot Framer Motion
 function DotClusterChart({ options, counts, colors }: { options: string[], counts: Record<string, number>, colors: string[] }) {
     const dotPositions = useMemo(() => {
         return options.map((opt, optIdx) => {
             const count = counts[opt] || 0
-            
-            // Calculate a grid: centered pyramid bottom-up
+
             const maxCols = Math.max(Math.ceil(Math.sqrt(count)), 1)
             const dots: { cx: number, cy: number, key: string }[] = []
-            
+
             const rows: number[][] = []
             for (let i = 0; i < count; i++) {
                 const rowIndex = Math.floor(i / maxCols)
                 if (!rows[rowIndex]) rows[rowIndex] = []
                 rows[rowIndex].push(i)
             }
-            
+
             rows.forEach((rowItems, rowIndex) => {
                 const rowWidth = (rowItems.length - 1) * DOT_SPACING
-                const startX = -rowWidth / 2 // Center row horizontally around 0
+                const startX = -rowWidth / 2
                 rowItems.forEach((globalIndex, colIndex) => {
                     dots.push({
                         cx: startX + colIndex * DOT_SPACING,
-                        cy: -rowIndex * (DOT_SPACING * 0.9), // slightly tighter vertical spacing
+                        cy: -rowIndex * (DOT_SPACING * 0.9),
                         key: `${opt}-${globalIndex}`,
                     })
                 })
             })
-            
+
             return { opt, optIdx, count, dots, maxCols }
         })
     }, [options, counts])
 
     const maxCount = Math.max(...options.map(o => counts[o] || 0), 1)
     const maxRows = Math.ceil(Math.sqrt(maxCount))
-    // Increased padding to account for shifting the cluster upwards
     const svgHeight = maxRows * DOT_SPACING + 160
 
     return (
@@ -60,42 +67,32 @@ function DotClusterChart({ options, counts, colors }: { options: string[], count
                 {dotPositions.map(({ opt, optIdx, count, dots }) => {
                     const centerX = (optIdx + 0.5) * (1000 / options.length)
                     const baseX = centerX
-
                     const baseY = svgHeight - 70
-                    // Shift dots cluster upwards so they sit completely above the count badge
                     const dotBaseY = baseY - 35
 
                     return (
                         <g key={opt}>
-                            {/* Dots */}
-                            {dots.map((dot, dotIdx) => (
-                                <motion.circle
+                            {/* Use plain SVG circles with CSS transition instead of motion.circle */}
+                            {dots.map((dot) => (
+                                <circle
                                     key={dot.key}
                                     cx={baseX + dot.cx}
                                     cy={dotBaseY + dot.cy}
                                     r={DOT_RADIUS}
                                     fill={colors[optIdx % colors.length]}
-                                    initial={{ scale: 0, opacity: 0 }}
-                                    animate={{ scale: 1, opacity: 0.9 }}
-                                    transition={{
-                                        type: "spring",
-                                        stiffness: 300,
-                                        damping: 20,
-                                        delay: dotIdx * 0.04,
+                                    opacity={0.9}
+                                    style={{
+                                        filter: `drop-shadow(0 2px 4px rgba(0,0,0,0.3))`,
+                                        transition: 'cx 0.3s ease, cy 0.3s ease, r 0.3s ease',
                                     }}
-                                    style={{ filter: `drop-shadow(0 2px 4px rgba(0,0,0,0.3))` }}
                                 />
                             ))}
                             {/* Count badge */}
                             {count > 0 && (
-                                <motion.g
-                                    initial={{ opacity: 0, y: 10 }}
-                                    animate={{ opacity: 1, y: 0 }}
-                                    transition={{ delay: 0.2, type: "spring" }}
-                                >
+                                <g>
                                     <circle cx={centerX} cy={baseY + 6} r={16} fill="rgba(0,0,0,0.6)" />
                                     <text x={centerX} y={baseY + 12} textAnchor="middle" fill="#fff" fontSize="16" fontWeight="900">{count}</text>
-                                </motion.g>
+                                </g>
                             )}
                             {/* Label */}
                             <text x={centerX} y={svgHeight - 12} textAnchor="middle" fill="#fff" fontSize="18" fontWeight="900" opacity={0.9}>
@@ -105,6 +102,31 @@ function DotClusterChart({ options, counts, colors }: { options: string[], count
                     )
                 })}
             </svg>
+        </div>
+    )
+}
+
+// Lightweight emoji float — uses CSS animation instead of Framer Motion
+const reactionKeyframes = `
+@keyframes floatUp {
+    0% { opacity: 0; transform: translateY(0) scale(0.5); }
+    10% { opacity: 1; transform: translateY(-10vh) scale(1.2); }
+    50% { opacity: 1; transform: translateY(-50vh) scale(1); }
+    100% { opacity: 0; transform: translateY(-120vh) scale(1); }
+}
+`;
+
+function FloatingReaction({ emoji, x, duration }: { emoji: string; x: number; duration: number }) {
+    return (
+        <div
+            className="fixed bottom-0 text-[10rem] md:text-[15rem] pointer-events-none z-[100] drop-shadow-2xl"
+            style={{
+                left: `${x}%`,
+                animation: `floatUp ${duration}ms ease-out forwards`,
+                willChange: 'transform, opacity',
+            }}
+        >
+            {emoji}
         </div>
     )
 }
@@ -122,6 +144,101 @@ export default function ProjectorView({ code }: { code: string }) {
     const [localIp, setLocalIp] = useState<string>('')
     const [showUi, setShowUi] = useState(true)
     const [focusedQA, setFocusedQA] = useState<string | null>(null)
+
+    // Refs for stable access in callbacks without re-creating subscriptions
+    const questionsRef = useRef<Question[]>([])
+    const activeQuestionRef = useRef<Question | null>(null)
+    const sessionRef = useRef<Session | null>(null)
+
+    // Keep refs in sync
+    useEffect(() => { questionsRef.current = questions }, [questions])
+    useEffect(() => { activeQuestionRef.current = activeQuestion }, [activeQuestion])
+    useEffect(() => { sessionRef.current = session }, [session])
+
+    // ── Reaction batching system ──
+    // Incoming reactions are queued and flushed at a controlled rate
+    const reactionQueueRef = useRef<{ emoji: string }[]>([])
+    const reactionIdRef = useRef(0)
+    const reactionTimerRef = useRef<ReturnType<typeof setInterval> | null>(null)
+
+    // Start the reaction flush interval once
+    useEffect(() => {
+        reactionTimerRef.current = setInterval(() => {
+            if (reactionQueueRef.current.length === 0) return
+
+            // Take up to 3 reactions per tick to smooth out bursts
+            const batch = reactionQueueRef.current.splice(0, 3)
+
+            setReactions(prev => {
+                const now = Date.now()
+                const newItems = batch.map(item => ({
+                    id: reactionIdRef.current++,
+                    emoji: item.emoji,
+                    x: Math.random() * 80 + 10,
+                    _born: now,
+                }))
+
+                // Combine, cap at MAX_VISIBLE_REACTIONS (keep newest)
+                const combined = [...prev, ...newItems]
+                if (combined.length > MAX_VISIBLE_REACTIONS) {
+                    return combined.slice(combined.length - MAX_VISIBLE_REACTIONS)
+                }
+                return combined
+            })
+        }, REACTION_BATCH_INTERVAL)
+
+        return () => {
+            if (reactionTimerRef.current) clearInterval(reactionTimerRef.current)
+        }
+    }, [])
+
+    // Clean up expired reactions periodically
+    useEffect(() => {
+        const cleanup = setInterval(() => {
+            setReactions(prev => {
+                if (prev.length === 0) return prev
+                // Just remove oldest ones that have been around longer than REACTION_LIFETIME
+                // Since we don't store birth time in state, use a simpler approach:
+                // remove the oldest entries if we're at capacity
+                return prev.slice(-MAX_VISIBLE_REACTIONS)
+            })
+        }, REACTION_LIFETIME)
+
+        return () => clearInterval(cleanup)
+    }, [])
+
+    // Auto-remove each reaction after its lifetime
+    useEffect(() => {
+        if (reactions.length === 0) return
+
+        const timers = reactions.map(r => {
+            return setTimeout(() => {
+                setReactions(prev => prev.filter(item => item.id !== r.id))
+            }, REACTION_LIFETIME)
+        })
+
+        return () => timers.forEach(t => clearTimeout(t))
+        // Only set timers for newly added reactions — depend on length to avoid infinite loop
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [reactions.length])
+
+    // ── Response batching system ──
+    const responseBatchRef = useRef<Response[]>([])
+    const responseFlushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+    const flushResponses = useCallback(() => {
+        if (responseBatchRef.current.length === 0) return
+        const batch = [...responseBatchRef.current]
+        responseBatchRef.current = []
+        setResponses(prev => [...prev, ...batch])
+    }, [])
+
+    const queueResponse = useCallback((response: Response) => {
+        responseBatchRef.current.push(response)
+        // Debounced flush: reset timer on each new response, flush after RESPONSE_BATCH_INTERVAL
+        if (responseFlushTimerRef.current) clearTimeout(responseFlushTimerRef.current)
+        responseFlushTimerRef.current = setTimeout(flushResponses, RESPONSE_BATCH_INTERVAL)
+    }, [flushResponses])
 
     useEffect(() => {
         getLocalIp().then(ip => setLocalIp(ip));
@@ -173,6 +290,7 @@ export default function ProjectorView({ code }: { code: string }) {
         fetchSessionData()
     }, [code])
 
+    // ── Realtime subscriptions — created ONCE when session is set ──
     useEffect(() => {
         if (!session) return
 
@@ -180,7 +298,8 @@ export default function ProjectorView({ code }: { code: string }) {
             .channel('public:responses-projector')
             .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'responses' }, (payload) => {
                 if (payload.new.session_id === session.id) {
-                    setResponses(prev => [...prev, payload.new as Response])
+                    // Batch responses instead of setting state on every single INSERT
+                    queueResponse(payload.new as Response)
                 }
             })
             .subscribe()
@@ -190,13 +309,14 @@ export default function ProjectorView({ code }: { code: string }) {
             .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'sessions' }, (payload) => {
                 if (payload.new.id === session.id) {
                     setSession(payload.new as Session)
-                    const active = questions.find(q => q.id === payload.new.active_question_id)
+                    // Use ref to access latest questions without re-creating this subscription
+                    const active = questionsRef.current.find(q => q.id === payload.new.active_question_id)
                     if (active) setActiveQuestion(active)
+                    else if (!payload.new.active_question_id) setActiveQuestion(null)
                 }
             })
             .subscribe()
 
-        // Subscribe to newly created questions dynamically from dashboard
         const questionsSub = supabase
             .channel('public:questions-projector')
             .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'questions' }, (payload) => {
@@ -210,25 +330,16 @@ export default function ProjectorView({ code }: { code: string }) {
             .channel(`reactions-${session.id}`)
             .on('broadcast', { event: 'reaction' }, (payload) => {
                 const { emoji } = payload.payload;
-                const newId = Date.now() + Math.random()
-                setReactions(prev => [...prev, { id: newId, emoji, x: Math.random() * 80 + 10 }])
-                setTimeout(() => setReactions(prev => prev.filter(r => r.id !== newId)), 4000)
+                // Queue instead of immediate state update
+                reactionQueueRef.current.push({ emoji })
             })
             .subscribe()
 
-        // Confetti broadcast listener
         const confettiSub = supabase
             .channel(`confetti-${session.id}`)
             .on('broadcast', { event: 'trigger_confetti' }, () => {
                 setShowConfetti(true)
                 setTimeout(() => setShowConfetti(false), 8000)
-            })
-            .subscribe()
-
-        const chartTypeSub = supabase
-            .channel(`chart_type-${session.id}`)
-            .on('broadcast', { event: 'set_chart' }, (payload) => {
-                setChartType(payload.payload.type)
             })
             .subscribe()
 
@@ -245,12 +356,24 @@ export default function ProjectorView({ code }: { code: string }) {
             supabase.removeChannel(questionsSub)
             supabase.removeChannel(reactionSub)
             supabase.removeChannel(confettiSub)
-            supabase.removeChannel(chartTypeSub)
             supabase.removeChannel(focusSub)
         }
-    }, [session, questions])
+        // Only depend on session.id — use refs for everything else
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [session?.id])
 
-
+    // Chart type broadcast listener
+    useEffect(() => {
+        if (!session) return
+        const chartTypeSub = supabase
+            .channel(`chart_type-${session.id}`)
+            .on('broadcast', { event: 'set_chart' }, (payload) => {
+                setChartType(payload.payload.type)
+            })
+            .subscribe()
+        return () => { supabase.removeChannel(chartTypeSub) }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [session?.id])
 
     const broadcastFocus = async (responseId: string | null) => {
         if (!session) return;
@@ -283,33 +406,38 @@ export default function ProjectorView({ code }: { code: string }) {
         }
     }
 
-    // Keyboard navigation decoupled to not recreate channels on every slide change
+    // Keyboard navigation — uses refs to avoid re-creating on every slide change
     useEffect(() => {
-        if (!session || !questions.length) return;
+        if (!session) return;
 
         const handleKeyDown = async (e: KeyboardEvent) => {
-            const currentIndex = activeQuestion ? questions.findIndex(q => q.id === activeQuestion.id) : -1;
+            const currentQuestions = questionsRef.current;
+            const currentActive = activeQuestionRef.current;
+            const currentSession = sessionRef.current;
+            if (!currentSession || !currentQuestions.length) return;
+
+            const currentIndex = currentActive ? currentQuestions.findIndex(q => q.id === currentActive.id) : -1;
 
             if (['ArrowRight', 'ArrowDown', ' '].includes(e.key)) {
                 e.preventDefault();
-                if (!activeQuestion) {
-                    setActiveQuestion(questions[0]);
-                    await supabase.from('sessions').update({ active_question_id: questions[0].id }).eq('id', session.id);
-                } else if (currentIndex >= 0 && currentIndex < questions.length - 1) {
-                    setActiveQuestion(questions[currentIndex + 1]);
-                    await supabase.from('sessions').update({ active_question_id: questions[currentIndex + 1].id }).eq('id', session.id);
-                } else if (currentIndex === questions.length - 1) {
+                if (!currentActive) {
+                    setActiveQuestion(currentQuestions[0]);
+                    await supabase.from('sessions').update({ active_question_id: currentQuestions[0].id }).eq('id', currentSession.id);
+                } else if (currentIndex >= 0 && currentIndex < currentQuestions.length - 1) {
+                    setActiveQuestion(currentQuestions[currentIndex + 1]);
+                    await supabase.from('sessions').update({ active_question_id: currentQuestions[currentIndex + 1].id }).eq('id', currentSession.id);
+                } else if (currentIndex === currentQuestions.length - 1) {
                     setActiveQuestion(null);
-                    await supabase.from('sessions').update({ active_question_id: null }).eq('id', session.id); // loop back or end
+                    await supabase.from('sessions').update({ active_question_id: null }).eq('id', currentSession.id);
                 }
             } else if (['ArrowLeft', 'ArrowUp'].includes(e.key)) {
                 e.preventDefault();
                 if (currentIndex > 0) {
-                    setActiveQuestion(questions[currentIndex - 1]);
-                    await supabase.from('sessions').update({ active_question_id: questions[currentIndex - 1].id }).eq('id', session.id);
+                    setActiveQuestion(currentQuestions[currentIndex - 1]);
+                    await supabase.from('sessions').update({ active_question_id: currentQuestions[currentIndex - 1].id }).eq('id', currentSession.id);
                 } else if (currentIndex === 0) {
                     setActiveQuestion(null);
-                    await supabase.from('sessions').update({ active_question_id: null }).eq('id', session.id); // go back to landing
+                    await supabase.from('sessions').update({ active_question_id: null }).eq('id', currentSession.id);
                 }
             } else if (e.key === 'c' || e.key === 'C') {
                 e.preventDefault();
@@ -326,10 +454,12 @@ export default function ProjectorView({ code }: { code: string }) {
 
         window.addEventListener('keydown', handleKeyDown);
         return () => window.removeEventListener('keydown', handleKeyDown);
-    }, [session, questions, activeQuestion]);
+        // Only depend on session existence — everything else via refs
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [session?.id]);
 
-
-    const renderPollResults = () => {
+    // ── Memoized computed data to avoid recalculating on every render ──
+    const pollData = useMemo(() => {
         if (!activeQuestion || !activeQuestion.options) return null
 
         const counts: Record<string, number> = {}
@@ -352,6 +482,20 @@ export default function ProjectorView({ code }: { code: string }) {
             y: counts[opt]
         }))
 
+        return { counts, totalResponses, chartData }
+    }, [activeQuestion, responses])
+
+    const responseCount = useMemo(() => {
+        if (!activeQuestion) return 0
+        return responses.filter(r => r.question_id === activeQuestion.id).length
+    }, [activeQuestion, responses])
+
+
+    const renderPollResults = () => {
+        if (!activeQuestion || !activeQuestion.options || !pollData) return null
+
+        const { counts, chartData } = pollData
+
         return (
             <div className="w-full h-full max-w-[1400px] mx-auto flex flex-col items-center">
                 <div className="w-full flex-1 min-h-[500px] max-h-[800px]">
@@ -366,11 +510,12 @@ export default function ProjectorView({ code }: { code: string }) {
                         >
                             {chartType === 'bar' && (
                                 <ResponsiveContainer width="100%" height="100%">
-                                    <BarChart key={`bar-${totalResponses}`} data={chartData} layout="vertical" margin={{ top: 20, right: 100, left: 100, bottom: 20 }}>
+                                    {/* Removed key={totalResponses} — this was forcing full chart unmount/remount on every vote */}
+                                    <BarChart data={chartData} layout="vertical" margin={{ top: 20, right: 100, left: 100, bottom: 20 }}>
                                         <XAxis type="number" hide />
                                         <YAxis dataKey="name" type="category" axisLine={false} tickLine={false} tick={{ fill: '#fff', fontSize: '1.2vw', fontWeight: '900' }} width={250} />
                                         <Tooltip cursor={{ fill: 'rgba(255,255,255,0.05)' }} contentStyle={{ backgroundColor: '#1e293b', border: 'none', borderRadius: '12px', color: '#fff', fontSize: '1vw', fontWeight: 'bold' }} />
-                                        <Bar dataKey="value" radius={[0, 16, 16, 0]} barSize={60} animationDuration={800} animationBegin={0}>
+                                        <Bar dataKey="value" radius={[0, 16, 16, 0]} barSize={60} animationDuration={400} animationBegin={0} isAnimationActive={true}>
                                             {chartData.map((entry, index) => (
                                                 <Cell key={`cell-${index}`} fill={entry.fill} />
                                             ))}
@@ -381,7 +526,8 @@ export default function ProjectorView({ code }: { code: string }) {
 
                             {chartType === 'pie' && (
                                 <ResponsiveContainer width="100%" height="100%">
-                                    <PieChart key={`pie-${totalResponses}`}>
+                                    {/* Removed key={totalResponses} */}
+                                    <PieChart>
                                         <Pie
                                             data={chartData}
                                             dataKey="value"
@@ -392,44 +538,34 @@ export default function ProjectorView({ code }: { code: string }) {
                                             outerRadius="65%"
                                             paddingAngle={0}
                                             stroke="none"
-                                            animationDuration={800}
+                                            animationDuration={400}
                                             animationBegin={0}
                                             labelLine={false}
-                                            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                                            label={(props: any) => {
-                                                const { cx, cy, midAngle = 0, innerRadius, outerRadius, percent = 0, name, fill, x, y, textAnchor } = props;
+                                            label={(props: unknown) => {
+                                                const { cx, cy, midAngle = 0, innerRadius, outerRadius, percent = 0, name, fill, x, textAnchor } = props as { cx: number, cy: number, midAngle?: number, innerRadius: number, outerRadius: number, percent?: number, name: string, fill: string, x: number, y: number, textAnchor: "inherit" | "end" | "middle" | "start" | undefined };
                                                 if (percent === 0) return null;
                                                 const RADIAN = Math.PI / 180;
                                                 const radiusInner = innerRadius + (outerRadius - innerRadius) * 0.65;
                                                 const innerX = cx + radiusInner * Math.cos(-midAngle * RADIAN);
                                                 const innerY = cy + radiusInner * Math.sin(-midAngle * RADIAN);
-                                                
-                                                // Create a custom clean outer label position (slightly further than default x/y)
+
                                                 const outerRadiusLine = outerRadius + 15;
                                                 const lineStartX = cx + outerRadius * Math.cos(-midAngle * RADIAN);
                                                 const lineStartY = cy + outerRadius * Math.sin(-midAngle * RADIAN);
                                                 const lineEndX = cx + outerRadiusLine * Math.cos(-midAngle * RADIAN);
                                                 const lineEndY = cy + outerRadiusLine * Math.sin(-midAngle * RADIAN);
-                                                
-                                                // Offset for text and dot
+
                                                 const isRight = x > cx;
                                                 const dotX = lineEndX + (isRight ? 10 : -10);
                                                 const textX = dotX + (isRight ? 12 : -12);
 
                                                 return (
                                                     <g>
-                                                        {/* Custom subtle clean line */}
                                                         <line x1={lineStartX} y1={lineStartY} x2={lineEndX} y2={lineEndY} stroke="rgba(255,255,255,0.3)" strokeWidth={1.5} />
-                                                        
-                                                        {/* Mentimeter style dot next to label */}
                                                         <circle cx={dotX} cy={lineEndY} r={5} fill={fill} />
-
-                                                        {/* Outer Label text */}
                                                         <text x={textX} y={lineEndY} fill="#fff" textAnchor={textAnchor} dominantBaseline="central" fontSize="1.2vw" fontWeight="900" style={{ textShadow: '0px 2px 4px rgba(0,0,0,0.8)' }}>
                                                             {name}
                                                         </text>
-
-                                                        {/* Inner Percentage */}
                                                         <text x={innerX} y={innerY} fill="#fff" textAnchor="middle" dominantBaseline="central" fontSize="1.5vw" fontWeight="900" style={{ textShadow: '0px 2px 4px rgba(0,0,0,0.5)' }}>
                                                             {`${(percent * 100).toFixed(0)}%`}
                                                         </text>
@@ -587,11 +723,11 @@ export default function ProjectorView({ code }: { code: string }) {
                                     initial={{ opacity: 0, scale: 0.8, y: 20 }}
                                     animate={{ opacity: 1, scale: 1, y: 0 }}
                                     onClick={() => broadcastFocus(r.id)}
-                                    transition={{ delay: i * 0.05, type: "spring" }}
+                                    transition={{ delay: Math.min(i * 0.05, 1), type: "spring" }}
                                     className="break-inside-avoid mb-6 bg-white/10 backdrop-blur-md border border-white/20 p-6 rounded-3xl shadow-xl shadow-black/20 cursor-pointer hover:bg-white/20 transition"
                                 >
                                     <MessageSquare className="w-[2vw] h-[2vw] text-indigo-400 mb-4 opacity-50" />
-                                    <p className="text-[1.5vw] font-bold text-white leading-tight">"{r.answer}"</p>
+                                    <p className="text-[1.5vw] font-bold text-white leading-tight">&quot;{r.answer}&quot;</p>
                                 </motion.div>
                             ))}
                         </AnimatePresence>
@@ -627,27 +763,19 @@ export default function ProjectorView({ code }: { code: string }) {
 
     return (
         <div className="min-h-screen bg-black flex overflow-hidden fixed inset-0">
+            {/* Inject CSS keyframes for reaction animation */}
+            <style>{reactionKeyframes}</style>
+
             {showConfetti && <Confetti width={windowSize.width} height={windowSize.height} recycle={true} numberOfPieces={800} gravity={0.15} />}
 
-            {/* Floating Emojis */}
-            <AnimatePresence>
-                {reactions.map(r => (
-                    <motion.div
-                        key={r.id}
-                        initial={{ opacity: 0, y: '100vh', scale: 0.5 }}
-                        animate={{ opacity: [0, 1, 1, 0], y: '-20vh', scale: [0.5, 1.2, 1, 1] }}
-                        transition={{ duration: 4, ease: "easeOut" }}
-                        className="fixed bottom-0 text-[10rem] md:text-[15rem] pointer-events-none z-[100] drop-shadow-2xl"
-                        style={{ left: `${r.x}%` }}
-                    >
-                        {r.emoji}
-                    </motion.div>
-                ))}
-            </AnimatePresence>
+            {/* Floating Emojis — lightweight CSS animations, capped count */}
+            {reactions.map(r => (
+                <FloatingReaction key={r.id} emoji={r.emoji} x={r.x} duration={REACTION_LIFETIME} />
+            ))}
 
             <div className="absolute top-0 left-0 w-full h-full bg-gradient-to-br from-indigo-950 via-purple-900 to-black z-0 opacity-80" />
 
-            {/* QR Code Top Left - Heart Shaped Accent */}
+            {/* QR Code Top Left */}
             {showUi && (
                 <div className="absolute top-8 left-8 z-[60] bg-black/40 backdrop-blur-lg p-4 rounded-[2rem] border border-fuchsia-500/30 shadow-[0_0_50px_rgba(236,72,153,0.3)] flex flex-col items-center gap-3 group">
                     <p className="text-fuchsia-200 font-black text-[1vw] max-text-lg uppercase tracking-widest opacity-90 drop-shadow-md">Scan to join</p>
@@ -692,7 +820,7 @@ export default function ProjectorView({ code }: { code: string }) {
                             <div className="absolute bottom-8 right-8 flex items-center gap-4 bg-white/10 backdrop-blur-2xl px-6 py-4 rounded-full border border-white/20 shadow-[0_10px_40px_rgba(0,0,0,0.5)] z-10">
                                 <Users className="w-[2vw] h-[2vw] text-white opacity-80" />
                                 <span className="font-black text-[2vw] text-white">
-                                    {responses.filter(r => r.question_id === activeQuestion.id).length}
+                                    {responseCount}
                                 </span>
                             </div>
                         )}

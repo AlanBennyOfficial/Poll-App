@@ -22,6 +22,7 @@ export default function DashboardView({ code }: { code: string }) {
     const [newSlideTitle, setNewSlideTitle] = useState('')
     const [newSlideOptions, setNewSlideOptions] = useState('')
     const [isSavingSlide, setIsSavingSlide] = useState(false)
+    const [slideToDeleteId, setSlideToDeleteId] = useState<string | null>(null)
 
     const questionsRef = useRef<Question[]>([])
 
@@ -67,6 +68,12 @@ export default function DashboardView({ code }: { code: string }) {
 
         fetchSessionData()
     }, [code])
+
+    const activateQuestion = async (q: Question) => {
+        if (!session) return
+        await supabase.from('sessions').update({ active_question_id: q.id }).eq('id', session.id)
+        setActiveQuestion(q)
+    }
 
     useEffect(() => {
         if (!session) return
@@ -136,13 +143,8 @@ export default function DashboardView({ code }: { code: string }) {
             supabase.removeChannel(responseSub)
             supabase.removeChannel(focusSub)
         }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [session, activeQuestion, isCreatingSlide])
-
-    const activateQuestion = async (q: Question) => {
-        if (!session) return
-        await supabase.from('sessions').update({ active_question_id: q.id }).eq('id', session.id)
-        setActiveQuestion(q)
-    }
 
     const handleCreateSlide = async () => {
         if (!session || !newSlideTitle) return
@@ -233,8 +235,10 @@ export default function DashboardView({ code }: { code: string }) {
         setNewSlideOptions(q.options ? q.options.join(', ') : '');
     }
 
-    const deleteQuestion = async (qId: string) => {
-        if (!confirm('Are you sure you want to delete this slide?')) return;
+    const deleteQuestion = async () => {
+        if (!slideToDeleteId) return;
+        const qId = slideToDeleteId;
+        setSlideToDeleteId(null);
         await supabase.from('questions').delete().eq('id', qId);
         setQuestions(prev => prev.filter(q => q.id !== qId));
         if (activeQuestion?.id === qId) {
@@ -250,16 +254,18 @@ export default function DashboardView({ code }: { code: string }) {
         if (direction === 'down' && index === questions.length - 1) return;
 
         const targetIndex = direction === 'up' ? index - 1 : index + 1;
-        const currentQ = questions[index];
-        const targetQ = questions[targetIndex];
+        const currentQ = { ...questions[index] };
+        const targetQ = { ...questions[targetIndex] };
 
         // Swap timestamps in local state instantly for UI feel
-        const newQuestions = [...questions];
         const tempTime = currentQ.created_at;
         currentQ.created_at = targetQ.created_at;
         targetQ.created_at = tempTime;
 
         // Sort local array
+        const newQuestions = [...questions];
+        newQuestions[index] = currentQ;
+        newQuestions[targetIndex] = targetQ;
         newQuestions.sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime());
         setQuestions(newQuestions);
 
@@ -426,6 +432,27 @@ export default function DashboardView({ code }: { code: string }) {
                 )}
             </AnimatePresence>
 
+            {/* Confirm Delete Modal */}
+            <AnimatePresence>
+                {slideToDeleteId && (
+                    <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-[100] flex items-center justify-center p-4">
+                        <motion.div
+                            initial={{ scale: 0.9, opacity: 0 }}
+                            animate={{ scale: 1, opacity: 1 }}
+                            exit={{ scale: 0.9, opacity: 0 }}
+                            className="bg-slate-900 border border-red-500/30 p-8 rounded-[2rem] shadow-2xl w-full max-w-sm text-center text-white"
+                        >
+                            <h3 className="text-3xl font-black mb-4">Delete Slide?</h3>
+                            <p className="text-slate-400 mb-8 font-medium text-lg">Are you sure you want to delete this slide? This action cannot be undone.</p>
+                            <div className="flex gap-4">
+                                <button onClick={() => setSlideToDeleteId(null)} className="flex-1 bg-slate-800 hover:bg-slate-700 text-white font-bold py-4 rounded-xl transition-all">Cancel</button>
+                                <button onClick={deleteQuestion} className="flex-1 bg-red-600 hover:bg-red-500 text-white font-bold py-4 rounded-xl shadow-lg transition-all">Delete</button>
+                            </div>
+                        </motion.div>
+                    </div>
+                )}
+            </AnimatePresence>
+
             {/* Complete Screen Slide Manager */}
             <main className="flex-1 w-full bg-slate-950 p-10 flex flex-col gap-8 h-screen overflow-hidden">
                 <header className="flex items-center justify-between border-b border-white/10 pb-6 shrink-0">
@@ -476,7 +503,7 @@ export default function DashboardView({ code }: { code: string }) {
                                             <button onClick={() => openEditModal(q)} className="p-1 hover:bg-indigo-500/20 text-indigo-400 rounded"><span className="text-xs px-1 font-bold">EDIT</span></button>
                                             <button onClick={() => moveQuestion(idx, 'up')} disabled={idx === 0} className="p-1 hover:bg-slate-800 rounded disabled:opacity-30 text-white"><span className="text-lg leading-none">↑</span></button>
                                             <button onClick={() => moveQuestion(idx, 'down')} disabled={idx === questions.length - 1} className="p-1 hover:bg-slate-800 rounded disabled:opacity-30 text-white"><span className="text-lg leading-none">↓</span></button>
-                                            <button onClick={() => deleteQuestion(q.id)} className="p-1 hover:bg-red-500/20 text-red-400 rounded"><X className="w-4 h-4" /></button>
+                                            <button onClick={() => setSlideToDeleteId(q.id)} className="p-1 hover:bg-red-500/20 text-red-400 rounded"><X className="w-4 h-4" /></button>
                                         </div>
 
                                         <div className="flex justify-between items-start mb-3">
