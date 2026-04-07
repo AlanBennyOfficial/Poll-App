@@ -14,7 +14,7 @@ const geistMono = Geist_Mono({
 
 export const metadata: Metadata = {
   title: "BCA Farewell '26",
-  description: "Ciao, Legends! | Build with ❤️ 2nd Year BCA",
+  description: "Adios, Amigos! | Build with ❤️ 1st & 2nd Year BCA",
 };
 
 export default function RootLayout({

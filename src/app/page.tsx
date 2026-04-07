@@ -61,7 +61,7 @@ export default function Home() {
   if (loading) {
     return (
       <div className="min-h-screen bg-slate-950 flex flex-col items-center justify-center">
-        <h2 className="text-5xl md:text-7xl lg:text-[10rem] font-black text-transparent bg-clip-text bg-gradient-to-br from-indigo-300 to-fuchsia-300 drop-shadow-[0_0_50px_rgba(217,70,239,0.3)] px-4 leading-normal pb-4 text-center tracking-tighter">Chao, Legends!</h2>
+        <h2 className="text-5xl md:text-7xl lg:text-[10rem] font-black text-transparent bg-clip-text bg-gradient-to-br from-indigo-300 to-fuchsia-300 drop-shadow-[0_0_50px_rgba(217,70,239,0.3)] px-4 leading-normal pb-4 text-center tracking-tighter">Adios Amigos 2.0!</h2>
       </div>
     )
   }

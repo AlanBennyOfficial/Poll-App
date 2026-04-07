@@ -1,17 +1,114 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useMemo } from 'react'
 import { supabase } from '@/lib/supabase'
 import { motion, AnimatePresence } from 'framer-motion'
 import { Loader2, Users, LayoutDashboard, MessageSquare } from 'lucide-react'
 import type { Session, Question, Response } from '@/lib/types'
-import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, PieChart, Pie, Cell, ScatterChart, Scatter, ZAxis } from 'recharts'
+import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, PieChart, Pie, Cell } from 'recharts'
 import WordCloud from 'react-d3-cloud'
 import Confetti from 'react-confetti'
 import { QRCodeSVG } from 'qrcode.react'
 import { getLocalIp } from '@/app/actions'
 
 const COLORS = ['#8b5cf6', '#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#ec4899']
+
+const DOT_RADIUS = 14
+const DOT_GAP = 6
+const DOT_SPACING = DOT_RADIUS * 2 + DOT_GAP
+
+// Mentimeter-style dot cluster chart component
+function DotClusterChart({ options, counts, colors }: { options: string[], counts: Record<string, number>, colors: string[] }) {
+    const dotPositions = useMemo(() => {
+        return options.map((opt, optIdx) => {
+            const count = counts[opt] || 0
+            
+            // Calculate a grid: centered pyramid bottom-up
+            const maxCols = Math.max(Math.ceil(Math.sqrt(count)), 1)
+            const dots: { cx: number, cy: number, key: string }[] = []
+            
+            const rows: number[][] = []
+            for (let i = 0; i < count; i++) {
+                const rowIndex = Math.floor(i / maxCols)
+                if (!rows[rowIndex]) rows[rowIndex] = []
+                rows[rowIndex].push(i)
+            }
+            
+            rows.forEach((rowItems, rowIndex) => {
+                const rowWidth = (rowItems.length - 1) * DOT_SPACING
+                const startX = -rowWidth / 2 // Center row horizontally around 0
+                rowItems.forEach((globalIndex, colIndex) => {
+                    dots.push({
+                        cx: startX + colIndex * DOT_SPACING,
+                        cy: -rowIndex * (DOT_SPACING * 0.9), // slightly tighter vertical spacing
+                        key: `${opt}-${globalIndex}`,
+                    })
+                })
+            })
+            
+            return { opt, optIdx, count, dots, maxCols }
+        })
+    }, [options, counts])
+
+    const maxCount = Math.max(...options.map(o => counts[o] || 0), 1)
+    const maxRows = Math.ceil(Math.sqrt(maxCount))
+    // Increased padding to account for shifting the cluster upwards
+    const svgHeight = maxRows * DOT_SPACING + 160
+
+    return (
+        <div className="w-full h-full flex flex-col items-center justify-center px-8">
+            <svg width="100%" height={svgHeight} viewBox={`0 0 1000 ${svgHeight}`} preserveAspectRatio="xMidYMax meet">
+                {dotPositions.map(({ opt, optIdx, count, dots }) => {
+                    const centerX = (optIdx + 0.5) * (1000 / options.length)
+                    const baseX = centerX
+
+                    const baseY = svgHeight - 70
+                    // Shift dots cluster upwards so they sit completely above the count badge
+                    const dotBaseY = baseY - 35
+
+                    return (
+                        <g key={opt}>
+                            {/* Dots */}
+                            {dots.map((dot, dotIdx) => (
+                                <motion.circle
+                                    key={dot.key}
+                                    cx={baseX + dot.cx}
+                                    cy={dotBaseY + dot.cy}
+                                    r={DOT_RADIUS}
+                                    fill={colors[optIdx % colors.length]}
+                                    initial={{ scale: 0, opacity: 0 }}
+                                    animate={{ scale: 1, opacity: 0.9 }}
+                                    transition={{
+                                        type: "spring",
+                                        stiffness: 300,
+                                        damping: 20,
+                                        delay: dotIdx * 0.04,
+                                    }}
+                                    style={{ filter: `drop-shadow(0 2px 4px rgba(0,0,0,0.3))` }}
+                                />
+                            ))}
+                            {/* Count badge */}
+                            {count > 0 && (
+                                <motion.g
+                                    initial={{ opacity: 0, y: 10 }}
+                                    animate={{ opacity: 1, y: 0 }}
+                                    transition={{ delay: 0.2, type: "spring" }}
+                                >
+                                    <circle cx={centerX} cy={baseY + 6} r={16} fill="rgba(0,0,0,0.6)" />
+                                    <text x={centerX} y={baseY + 12} textAnchor="middle" fill="#fff" fontSize="16" fontWeight="900">{count}</text>
+                                </motion.g>
+                            )}
+                            {/* Label */}
+                            <text x={centerX} y={svgHeight - 12} textAnchor="middle" fill="#fff" fontSize="18" fontWeight="900" opacity={0.9}>
+                                {opt.length > 18 ? opt.slice(0, 16) + '…' : opt}
+                            </text>
+                        </g>
+                    )
+                })}
+            </svg>
+        </div>
+    )
+}
 
 export default function ProjectorView({ code }: { code: string }) {
     const [session, setSession] = useState<Session | null>(null)
@@ -208,6 +305,8 @@ export default function ProjectorView({ code }: { code: string }) {
             }
         })
 
+        const totalResponses = relevantResponses.length
+
         const chartData = activeQuestion.options.map((opt, i) => ({
             name: opt,
             value: counts[opt],
@@ -215,19 +314,6 @@ export default function ProjectorView({ code }: { code: string }) {
             x: i,
             y: counts[opt]
         }))
-
-        const dotData: any[] = []
-        activeQuestion.options.forEach((opt, i) => {
-            const count = counts[opt]
-            for (let j = 1; j <= count; j++) {
-                dotData.push({
-                    name: opt,
-                    value: 400, // Fixed size for scatter point
-                    y: j,
-                    fill: COLORS[i % COLORS.length]
-                })
-            }
-        })
 
         return (
             <div className="w-full h-full max-w-[1400px] mx-auto flex flex-col items-center">
@@ -243,11 +329,11 @@ export default function ProjectorView({ code }: { code: string }) {
                         >
                             {chartType === 'bar' && (
                                 <ResponsiveContainer width="100%" height="100%">
-                                    <BarChart data={chartData} layout="vertical" margin={{ top: 20, right: 100, left: 100, bottom: 20 }}>
+                                    <BarChart key={`bar-${totalResponses}`} data={chartData} layout="vertical" margin={{ top: 20, right: 100, left: 100, bottom: 20 }}>
                                         <XAxis type="number" hide />
                                         <YAxis dataKey="name" type="category" axisLine={false} tickLine={false} tick={{ fill: '#fff', fontSize: '1.2vw', fontWeight: '900' }} width={250} />
                                         <Tooltip cursor={{ fill: 'rgba(255,255,255,0.05)' }} contentStyle={{ backgroundColor: '#1e293b', border: 'none', borderRadius: '12px', color: '#fff', fontSize: '1vw', fontWeight: 'bold' }} />
-                                        <Bar dataKey="value" radius={[0, 16, 16, 0]} barSize={60} animationDuration={1500}>
+                                        <Bar dataKey="value" radius={[0, 16, 16, 0]} barSize={60} animationDuration={800} animationBegin={0}>
                                             {chartData.map((entry, index) => (
                                                 <Cell key={`cell-${index}`} fill={entry.fill} />
                                             ))}
@@ -258,7 +344,7 @@ export default function ProjectorView({ code }: { code: string }) {
 
                             {chartType === 'pie' && (
                                 <ResponsiveContainer width="100%" height="100%">
-                                    <PieChart>
+                                    <PieChart key={`pie-${totalResponses}`}>
                                         <Pie
                                             data={chartData}
                                             dataKey="value"
@@ -266,13 +352,56 @@ export default function ProjectorView({ code }: { code: string }) {
                                             cx="50%"
                                             cy="50%"
                                             innerRadius={0}
-                                            outerRadius="80%"
-                                            paddingAngle={2}
-                                            minAngle={15}
-                                            animationDuration={1500}
+                                            outerRadius="65%"
+                                            paddingAngle={0}
+                                            stroke="none"
+                                            animationDuration={800}
+                                            animationBegin={0}
+                                            labelLine={false}
+                                            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                                            label={(props: any) => {
+                                                const { cx, cy, midAngle = 0, innerRadius, outerRadius, percent = 0, name, fill, x, y, textAnchor } = props;
+                                                if (percent === 0) return null;
+                                                const RADIAN = Math.PI / 180;
+                                                const radiusInner = innerRadius + (outerRadius - innerRadius) * 0.65;
+                                                const innerX = cx + radiusInner * Math.cos(-midAngle * RADIAN);
+                                                const innerY = cy + radiusInner * Math.sin(-midAngle * RADIAN);
+                                                
+                                                // Create a custom clean outer label position (slightly further than default x/y)
+                                                const outerRadiusLine = outerRadius + 15;
+                                                const lineStartX = cx + outerRadius * Math.cos(-midAngle * RADIAN);
+                                                const lineStartY = cy + outerRadius * Math.sin(-midAngle * RADIAN);
+                                                const lineEndX = cx + outerRadiusLine * Math.cos(-midAngle * RADIAN);
+                                                const lineEndY = cy + outerRadiusLine * Math.sin(-midAngle * RADIAN);
+                                                
+                                                // Offset for text and dot
+                                                const isRight = x > cx;
+                                                const dotX = lineEndX + (isRight ? 10 : -10);
+                                                const textX = dotX + (isRight ? 12 : -12);
+
+                                                return (
+                                                    <g>
+                                                        {/* Custom subtle clean line */}
+                                                        <line x1={lineStartX} y1={lineStartY} x2={lineEndX} y2={lineEndY} stroke="rgba(255,255,255,0.3)" strokeWidth={1.5} />
+                                                        
+                                                        {/* Mentimeter style dot next to label */}
+                                                        <circle cx={dotX} cy={lineEndY} r={5} fill={fill} />
+
+                                                        {/* Outer Label text */}
+                                                        <text x={textX} y={lineEndY} fill="#fff" textAnchor={textAnchor} dominantBaseline="central" fontSize="1.2vw" fontWeight="900" style={{ textShadow: '0px 2px 4px rgba(0,0,0,0.8)' }}>
+                                                            {name}
+                                                        </text>
+
+                                                        {/* Inner Percentage */}
+                                                        <text x={innerX} y={innerY} fill="#fff" textAnchor="middle" dominantBaseline="central" fontSize="1.5vw" fontWeight="900" style={{ textShadow: '0px 2px 4px rgba(0,0,0,0.5)' }}>
+                                                            {`${(percent * 100).toFixed(0)}%`}
+                                                        </text>
+                                                    </g>
+                                                )
+                                            }}
                                         >
                                             {chartData.map((entry, index) => (
-                                                <Cell key={`cell-${index}`} fill={entry.fill} />
+                                                <Cell key={`cell-${index}`} fill={entry.fill} stroke="none" />
                                             ))}
                                         </Pie>
                                         <Tooltip contentStyle={{ backgroundColor: '#1e293b', border: 'none', borderRadius: '16px', color: '#fff', fontSize: '1vw', fontWeight: 'bold', padding: '1vw 1.5vw' }} />
@@ -281,19 +410,7 @@ export default function ProjectorView({ code }: { code: string }) {
                             )}
 
                             {chartType === 'dot' && (
-                                <ResponsiveContainer width="100%" height="100%">
-                                    <ScatterChart margin={{ top: 20, right: 100, bottom: 20, left: 100 }}>
-                                        <XAxis type="category" dataKey="name" axisLine={false} tickLine={false} tick={{ fill: '#fff', fontSize: '1.2vw', fontWeight: '900' }} />
-                                        <YAxis type="number" dataKey="y" hide domain={[0, 'dataMax']} />
-                                        <ZAxis type="number" dataKey="value" range={[500, 500]} />
-                                        <Tooltip cursor={{ strokeDasharray: '3 3' }} contentStyle={{ backgroundColor: '#1e293b', border: 'none', borderRadius: '12px', color: '#fff', fontSize: '1vw', fontWeight: 'bold' }} />
-                                        <Scatter data={dotData} animationDuration={1000}>
-                                            {dotData.map((entry, index) => (
-                                                <Cell key={`cell-${index}`} fill={entry.fill} />
-                                            ))}
-                                        </Scatter>
-                                    </ScatterChart>
-                                </ResponsiveContainer>
+                                <DotClusterChart options={activeQuestion.options} counts={counts} colors={COLORS} />
                             )}
                         </motion.div>
                     </AnimatePresence>
@@ -499,7 +616,7 @@ export default function ProjectorView({ code }: { code: string }) {
                         animate={{ opacity: 1, scale: 1 }}
                         className="flex flex-col items-center justify-center mt-auto mb-auto"
                     >
-                        <h2 className="text-[6vw] font-black text-transparent bg-clip-text bg-gradient-to-br from-indigo-300 to-fuchsia-300 drop-shadow-[0_0_50px_rgba(217,70,239,0.3)] px-4 leading-normal pb-4 text-center tracking-tighter">Chao, Legends!</h2>
+                        <h2 className="text-[6vw] font-black text-transparent bg-clip-text bg-gradient-to-br from-indigo-300 to-fuchsia-300 drop-shadow-[0_0_50px_rgba(217,70,239,0.3)] px-4 leading-normal pb-4 text-center tracking-tighter">Adios Amigos 2.0!</h2>
                     </motion.div>
                 )}
             </main>

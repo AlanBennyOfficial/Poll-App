@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import { supabase } from '@/lib/supabase'
 import { motion, AnimatePresence } from 'framer-motion'
 import { Loader2, Users, LayoutDashboard, QrCode, Play, Type, Image as ImageIcon, MessageSquare, Plus, X } from 'lucide-react'
@@ -75,6 +75,12 @@ export default function PresenterView({ code }: { code: string }) {
         fetchSessionData()
     }, [code])
 
+    const activateQuestion = useCallback(async (q: Question) => {
+        if (!session) return
+        await supabase.from('sessions').update({ active_question_id: q.id }).eq('id', session.id)
+        setActiveQuestion(q)
+    }, [session])
+
     useEffect(() => {
         if (!session) return
 
@@ -143,13 +149,9 @@ export default function PresenterView({ code }: { code: string }) {
             supabase.removeChannel(questionsSub)
             supabase.removeChannel(reactionSub)
         }
-    }, [session, questions, activeQuestion, isCreatingSlide])
+    }, [session, questions, activeQuestion, isCreatingSlide, activateQuestion])
 
-    const activateQuestion = async (q: Question) => {
-        if (!session) return
-        await supabase.from('sessions').update({ active_question_id: q.id }).eq('id', session.id)
-        setActiveQuestion(q)
-    }
+
 
     const handleCreateSlide = async () => {
         if (!session || !newSlideTitle) return
@@ -260,14 +262,52 @@ export default function PresenterView({ code }: { code: string }) {
                                             nameKey="name"
                                             cx="50%"
                                             cy="50%"
-                                            innerRadius={180}
-                                            outerRadius={280}
-                                            paddingAngle={4}
-                                            minAngle={15}
+                                            innerRadius={0}
+                                            outerRadius="65%"
+                                            paddingAngle={0}
+                                            stroke="none"
                                             animationDuration={1500}
+                                            labelLine={false}
+                                            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                                            label={(props: any) => {
+                                                const { cx, cy, midAngle = 0, innerRadius, outerRadius, percent = 0, name, fill, x, textAnchor } = props;
+                                                if (percent === 0) return null;
+                                                const RADIAN = Math.PI / 180;
+                                                const radiusInner = innerRadius + (outerRadius - innerRadius) * 0.65;
+                                                const innerX = cx + radiusInner * Math.cos(-midAngle * RADIAN);
+                                                const innerY = cy + radiusInner * Math.sin(-midAngle * RADIAN);
+                                                
+                                                // Create a custom clean outer label position (slightly further than default x/y)
+                                                const outerRadiusLine = outerRadius + 15;
+                                                const lineStartX = cx + outerRadius * Math.cos(-midAngle * RADIAN);
+                                                const lineStartY = cy + outerRadius * Math.sin(-midAngle * RADIAN);
+                                                const lineEndX = cx + outerRadiusLine * Math.cos(-midAngle * RADIAN);
+                                                const lineEndY = cy + outerRadiusLine * Math.sin(-midAngle * RADIAN);
+                                                
+                                                const isRight = x > cx;
+                                                const dotX = lineEndX + (isRight ? 10 : -10);
+                                                const textX = dotX + (isRight ? 12 : -12);
+
+                                                return (
+                                                    <g>
+                                                        {/* Custom subtle clean line */}
+                                                        <line x1={lineStartX} y1={lineStartY} x2={lineEndX} y2={lineEndY} stroke="rgba(255,255,255,0.3)" strokeWidth={1.5} />
+                                                        
+                                                        {/* Mentimeter style dot next to label */}
+                                                        <circle cx={dotX} cy={lineEndY} r={5} fill={fill} />
+
+                                                        <text x={textX} y={lineEndY} fill="#fff" textAnchor={textAnchor} dominantBaseline="central" fontSize="24px" fontWeight="900" style={{ textShadow: '0px 2px 4px rgba(0,0,0,0.8)' }}>
+                                                            {name}
+                                                        </text>
+                                                        <text x={innerX} y={innerY} fill="#fff" textAnchor="middle" dominantBaseline="central" fontSize="28px" fontWeight="900" style={{ textShadow: '0px 2px 4px rgba(0,0,0,0.5)' }}>
+                                                            {`${(percent * 100).toFixed(0)}%`}
+                                                        </text>
+                                                    </g>
+                                                )
+                                            }}
                                         >
                                             {chartData.map((entry, index) => (
-                                                <Cell key={`cell-${index}`} fill={entry.fill} />
+                                                <Cell key={`cell-${index}`} fill={entry.fill} stroke="none" />
                                             ))}
                                         </Pie>
                                         <Tooltip contentStyle={{ backgroundColor: '#1e293b', border: 'none', borderRadius: '16px', color: '#fff', fontSize: '24px', fontWeight: 'bold', padding: '16px 24px' }} />

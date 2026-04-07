@@ -216,7 +216,7 @@ export default function AudienceView({ code }: { code: string }) {
     if (loading && !session) {
         return (
             <div className="flex justify-center items-center min-h-screen bg-slate-950 flex-col">
-                <h2 className="text-5xl md:text-7xl lg:text-[10rem] font-black text-transparent bg-clip-text bg-gradient-to-br from-indigo-300 to-fuchsia-300 drop-shadow-[0_0_50px_rgba(217,70,239,0.3)] px-4 leading-normal pb-4 text-center tracking-tighter">Chao, Legends!</h2>
+                <h2 className="text-5xl md:text-7xl lg:text-[10rem] font-black text-transparent bg-clip-text bg-gradient-to-br from-indigo-300 to-fuchsia-300 drop-shadow-[0_0_50px_rgba(217,70,239,0.3)] px-4 leading-normal pb-4 text-center tracking-tighter">Adios Amigos 2.0!</h2>
             </div>
         )
     }
@@ -237,7 +237,7 @@ export default function AudienceView({ code }: { code: string }) {
                         exit={{ scale: 0.9, opacity: 0 }}
                         className="flex-1 flex flex-col items-center justify-center text-center mt-20"
                     >
-                        <h2 className="text-5xl md:text-6xl font-black text-transparent bg-clip-text bg-gradient-to-br from-indigo-300 to-fuchsia-300 drop-shadow-lg px-2 pb-4">Chao, Legends!</h2>
+                        <h2 className="text-5xl md:text-6xl font-black text-transparent bg-clip-text bg-gradient-to-br from-indigo-300 to-fuchsia-300 drop-shadow-lg px-2 pb-4">Adios Amigos 2.0!</h2>
                     </motion.div>
                 ) : (
                     <motion.div
@@ -356,13 +356,13 @@ export default function AudienceView({ code }: { code: string }) {
                         ))}
                     </div>
                     <div className="text-slate-500 font-medium text-xs md:text-sm tracking-widest opacity-80 text-center pointer-events-none">
-                        Build with ❤️ 2nd Year BCA
+                        Build with ❤️ 1st & 2nd Year BCA
                     </div>
                 </div>
             ) : (
                 <div className="fixed bottom-4 left-0 w-full flex justify-center z-50 pointer-events-none">
                     <div className="text-slate-500 font-medium text-xs md:text-sm tracking-widest opacity-80 text-center">
-                        Build with ❤️ 2nd Year BCA
+                        Build with ❤️ 1st & 2nd Year BCA
                     </div>
                 </div>
             )}
