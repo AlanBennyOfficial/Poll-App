@@ -6,7 +6,6 @@ import { motion, AnimatePresence } from 'framer-motion'
 import { Loader2, Users, LayoutDashboard, MessageSquare } from 'lucide-react'
 import type { Session, Question, Response } from '@/lib/types'
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, PieChart, Pie, Cell } from 'recharts'
-import WordCloud from 'react-d3-cloud'
 import Confetti from 'react-confetti'
 import { QRCodeSVG } from 'qrcode.react'
 import { getLocalIp } from '@/app/actions'
@@ -122,6 +121,7 @@ export default function ProjectorView({ code }: { code: string }) {
     const [reactions, setReactions] = useState<{ id: number, emoji: string, x: number }[]>([])
     const [localIp, setLocalIp] = useState<string>('')
     const [showUi, setShowUi] = useState(true)
+    const [focusedQA, setFocusedQA] = useState<string | null>(null)
 
     useEffect(() => {
         getLocalIp().then(ip => setLocalIp(ip));
@@ -225,26 +225,63 @@ export default function ProjectorView({ code }: { code: string }) {
             })
             .subscribe()
 
-        return () => {
-            supabase.removeChannel(responseSub)
-            supabase.removeChannel(sessionSub)
-            supabase.removeChannel(questionsSub)
-            supabase.removeChannel(reactionSub)
-            supabase.removeChannel(confettiSub)
-        }
-    }, [session, questions])
-
-    // Detect 'chartType' toggle globally from dashboard using another channel
-    useEffect(() => {
-        if (!session) return
         const chartTypeSub = supabase
             .channel(`chart_type-${session.id}`)
             .on('broadcast', { event: 'set_chart' }, (payload) => {
                 setChartType(payload.payload.type)
             })
             .subscribe()
-        return () => { supabase.removeChannel(chartTypeSub) }
-    }, [session])
+
+        const focusSub = supabase
+            .channel(`qa_focus-${session.id}`)
+            .on('broadcast', { event: 'focus' }, (payload) => {
+                setFocusedQA(payload.payload.responseId)
+            })
+            .subscribe()
+
+        return () => {
+            supabase.removeChannel(responseSub)
+            supabase.removeChannel(sessionSub)
+            supabase.removeChannel(questionsSub)
+            supabase.removeChannel(reactionSub)
+            supabase.removeChannel(confettiSub)
+            supabase.removeChannel(chartTypeSub)
+            supabase.removeChannel(focusSub)
+        }
+    }, [session, questions])
+
+
+
+    const broadcastFocus = async (responseId: string | null) => {
+        if (!session) return;
+        setFocusedQA(responseId);
+        const channel = supabase.channel(`qa_focus-${session.id}`)
+        await channel.send({
+            type: 'broadcast',
+            event: 'focus',
+            payload: { responseId }
+        })
+    }
+
+    const createTruthOrLiePoll = async (currentQuestionTitle: string, questionAnswer: string) => {
+        if (!session) return;
+        broadcastFocus(null);
+        
+        const title = `"${Math.max(questionAnswer.length, 0) > 30 ? questionAnswer.slice(0, 30) + '...' : questionAnswer}" - Truth or Lie?`
+        
+        const { data, error } = await supabase.from('questions').insert({
+            session_id: session.id,
+            title,
+            type: 'poll',
+            options: ['Truth', 'Lie'],
+            is_active: true
+        }).select().single()
+
+        if (data) {
+            await supabase.from('sessions').update({ active_question_id: data.id }).eq('id', session.id);
+            setActiveQuestion(data as Question);
+        }
+    }
 
     // Keyboard navigation decoupled to not recreate channels on every slide change
     useEffect(() => {
@@ -421,33 +458,45 @@ export default function ProjectorView({ code }: { code: string }) {
 
     const renderWordCloud = () => {
         const relevantResponses = responses.filter(r => r.question_id === activeQuestion?.id)
-
         const textData = relevantResponses.reduce((acc, curr) => {
             const word = curr.answer.toLowerCase().trim();
             if (!word) return acc;
             const existing = acc.find(item => item.text === word);
             if (existing) {
-                existing.value += 3; // Heavily weight repeated words
+                existing.value += 1; // Increase weight
             } else {
-                acc.push({ text: word, value: 10 }); // Base scale up
+                acc.push({ text: word, value: 1 });
             }
             return acc;
         }, [] as { text: string, value: number }[])
 
         return (
-            <div className="flex justify-center items-center mt-8 w-full h-[50vh] mx-auto">
+            <div className="flex-1 flex justify-center items-center w-full h-[50vh] mx-auto p-4">
                 {textData.length > 0 ? (
-                    <WordCloud
-                        key={relevantResponses.length} // Force D3 to redraw on every new active vote!
-                        data={textData}
-                        font="Impact"
-                        fontWeight="bold"
-                        fontSize={(word) => Math.log2(word.value + 1) * 40 + 20}
-                        spiral="archimedean"
-                        padding={15}
-                        random={() => 0.5}
-                        fill={(d: any, i: number) => COLORS[i % COLORS.length]}
-                    />
+                    <div className="flex flex-wrap justify-center items-center gap-6 max-w-7xl content-center max-h-full overflow-hidden">
+                        {textData.map((w, i) => {
+                            const size = Math.min(Math.max((Math.pow(1.5, w.value) * 30), 30), 200)
+                            return (
+                                <motion.span
+                                    key={w.text}
+                                    initial={{ scale: 0, opacity: 0 }}
+                                    animate={{ scale: 1, opacity: 1 }}
+                                    transition={{ type: "spring", stiffness: 100, delay: i * 0.05 }}
+                                    className="font-black tracking-tighter mix-blend-screen drop-shadow-2xl"
+                                    style={{
+                                        fontSize: `${size}px`,
+                                        color: COLORS[i % COLORS.length],
+                                        opacity: Math.min(0.5 + (w.value * 0.2), 1),
+                                        padding: '4px 12px',
+                                        backgroundColor: 'rgba(255,255,255,0.05)',
+                                        borderRadius: '16px'
+                                    }}
+                                >
+                                    {w.text}
+                                </motion.span>
+                            )
+                        })}
+                    </div>
                 ) : (
                     <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="text-white/40 text-[2vw] font-black tracking-wider uppercase flex flex-col gap-6 items-center">
                         <Users className="w-[4vw] h-[4vw] opacity-50" />
@@ -490,6 +539,43 @@ export default function ProjectorView({ code }: { code: string }) {
     const renderQA = () => {
         const qResponses = responses.filter(r => r.question_id === activeQuestion?.id)
 
+        if (focusedQA) {
+            const focusedR = qResponses.find(r => r.id === focusedQA);
+            if (focusedR) {
+                return (
+                    <motion.div
+                        key="focused-qa"
+                        initial={{ opacity: 0, scale: 0.8 }}
+                        animate={{ opacity: 1, scale: 1 }}
+                        exit={{ opacity: 0, scale: 0.8 }}
+                        transition={{ type: "spring" }}
+                        className="fixed inset-0 z-[100] bg-black/90 backdrop-blur-xl flex flex-col items-center justify-center p-16"
+                    >
+                        <div className="bg-white/10 p-16 rounded-[4rem] border border-white/20 shadow-[0_0_150px_rgba(255,255,255,0.15)] flex flex-col items-center max-w-[80%] pointer-events-auto">
+                            <MessageSquare className="w-[8vw] h-[8vw] text-indigo-400 mb-8 opacity-80 drop-shadow-lg" />
+                            <p className="text-[5vw] font-black text-white leading-tight text-center tracking-tight drop-shadow-2xl">
+                                "{focusedR.answer}"
+                            </p>
+                            <div className="flex gap-8 mt-12">
+                                <button 
+                                    onClick={() => createTruthOrLiePoll(activeQuestion!.title, focusedR.answer)}
+                                    className="bg-fuchsia-600 hover:bg-fuchsia-500 text-white font-black text-3xl py-6 px-12 rounded-3xl transition"
+                                >
+                                    Start Truth or Lie Poll
+                                </button>
+                                <button 
+                                    onClick={() => broadcastFocus(null)}
+                                    className="bg-slate-600 hover:bg-slate-500 text-white font-black text-3xl py-6 px-12 rounded-3xl transition"
+                                >
+                                    Close
+                                </button>
+                            </div>
+                        </div>
+                    </motion.div>
+                )
+            }
+        }
+
         return (
             <div className="w-full flex-1 flex flex-col items-center justify-start p-8 overflow-y-auto custom-scrollbar">
                 {qResponses.length > 0 ? (
@@ -500,8 +586,9 @@ export default function ProjectorView({ code }: { code: string }) {
                                     key={r.id}
                                     initial={{ opacity: 0, scale: 0.8, y: 20 }}
                                     animate={{ opacity: 1, scale: 1, y: 0 }}
+                                    onClick={() => broadcastFocus(r.id)}
                                     transition={{ delay: i * 0.05, type: "spring" }}
-                                    className="break-inside-avoid mb-6 bg-white/10 backdrop-blur-md border border-white/20 p-6 rounded-3xl shadow-xl shadow-black/20"
+                                    className="break-inside-avoid mb-6 bg-white/10 backdrop-blur-md border border-white/20 p-6 rounded-3xl shadow-xl shadow-black/20 cursor-pointer hover:bg-white/20 transition"
                                 >
                                     <MessageSquare className="w-[2vw] h-[2vw] text-indigo-400 mb-4 opacity-50" />
                                     <p className="text-[1.5vw] font-bold text-white leading-tight">"{r.answer}"</p>

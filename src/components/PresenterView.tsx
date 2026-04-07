@@ -5,8 +5,7 @@ import { supabase } from '@/lib/supabase'
 import { motion, AnimatePresence } from 'framer-motion'
 import { Loader2, Users, LayoutDashboard, QrCode, Play, Type, Image as ImageIcon, MessageSquare, Plus, X } from 'lucide-react'
 import type { Session, Question, Response, QuestionType } from '@/lib/types'
-import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, PieChart, Pie, Cell, ScatterChart, Scatter, ZAxis } from 'recharts'
-import WordCloud from 'react-d3-cloud'
+import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, PieChart, Pie, Cell } from 'recharts'
 import Confetti from 'react-confetti'
 
 const COLORS = ['#8b5cf6', '#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#ec4899']
@@ -28,6 +27,7 @@ export default function PresenterView({ code }: { code: string }) {
     const [newSlideTitle, setNewSlideTitle] = useState('')
     const [newSlideOptions, setNewSlideOptions] = useState('')
     const [isSavingSlide, setIsSavingSlide] = useState(false)
+    const [focusedQA, setFocusedQA] = useState<string | null>(null)
 
     useEffect(() => {
         setWindowSize({ width: window.innerWidth, height: window.innerHeight })
@@ -142,12 +142,20 @@ export default function PresenterView({ code }: { code: string }) {
             })
             .subscribe()
 
+        const focusSub = supabase
+            .channel(`qa_focus-${session.id}`)
+            .on('broadcast', { event: 'focus' }, (payload) => {
+                setFocusedQA(payload.payload.responseId)
+            })
+            .subscribe()
+
         return () => {
             window.removeEventListener('keydown', handleKeyDown);
             supabase.removeChannel(responseSub)
             supabase.removeChannel(sessionSub)
             supabase.removeChannel(questionsSub)
             supabase.removeChannel(reactionSub)
+            supabase.removeChannel(focusSub)
         }
     }, [session, questions, activeQuestion, isCreatingSlide, activateQuestion])
 
@@ -165,7 +173,7 @@ export default function PresenterView({ code }: { code: string }) {
             options = [newSlideOptions];
         }
 
-        const { data: newQ } = await supabase.from('questions').insert({
+        const { data: newQ, error } = await supabase.from('questions').insert({
             session_id: session.id,
             title: newSlideTitle,
             type: newSlideType,
@@ -173,16 +181,53 @@ export default function PresenterView({ code }: { code: string }) {
             is_active: false
         }).select().single();
 
+        if (error) {
+            console.error(error)
+        }
+        setIsSavingSlide(false)
+        setIsCreatingSlide(false)
+        
         if (newQ) {
-            setIsCreatingSlide(false)
-            setNewSlideTitle('')
-            setNewSlideOptions('')
             // if it's the first question, activate it
             if (questions.length === 0) {
                 activateQuestion(newQ as Question)
             }
         }
-        setIsSavingSlide(false)
+    }
+
+    const broadcastFocus = async (responseId: string | null) => {
+        if (!session) return;
+        setFocusedQA(responseId);
+        const channel = supabase.channel(`qa_focus-${session.id}`)
+        await channel.send({
+            type: 'broadcast',
+            event: 'focus',
+            payload: { responseId }
+        })
+    }
+
+    const createTruthOrLiePoll = async (currentQuestionTitle: string, questionAnswer: string) => {
+        if (!session) return;
+        setIsSavingSlide(true);
+        // Deselect QA popout
+        broadcastFocus(null);
+        
+        const title = `"${Math.max(questionAnswer.length, 0) > 30 ? questionAnswer.slice(0, 30) + '...' : questionAnswer}" - Truth or Lie?`
+        
+        const { data, error } = await supabase.from('questions').insert({
+            session_id: session.id,
+            title,
+            type: 'poll',
+            options: ['Truth', 'Lie'],
+            is_active: true
+        }).select().single()
+
+        if (data) {
+            // activate it
+            activateQuestion(data as Question)
+            // wait for active state update locally, or just rely on subscriptions
+        }
+        setIsSavingSlide(false);
     }
 
     const triggerConfetti = () => {
@@ -323,12 +368,12 @@ export default function PresenterView({ code }: { code: string }) {
 
     const renderWordCloud = () => {
         const relevantResponses = responses.filter(r => r.question_id === activeQuestion?.id)
-
         const textData = relevantResponses.reduce((acc, curr) => {
-            const word = curr.answer.toLowerCase();
+            const word = curr.answer.toLowerCase().trim();
+            if (!word) return acc;
             const existing = acc.find(item => item.text === word);
             if (existing) {
-                existing.value += 1;
+                existing.value += 1; // Increase weight
             } else {
                 acc.push({ text: word, value: 1 });
             }
@@ -336,18 +381,32 @@ export default function PresenterView({ code }: { code: string }) {
         }, [] as { text: string, value: number }[])
 
         return (
-            <div className="flex justify-center items-center mt-8 w-full h-[600px] max-w-[1600px] mx-auto">
+            <div className="w-full flex-1 flex justify-center items-center p-8">
                 {textData.length > 0 ? (
-                    <WordCloud
-                        data={textData}
-                        font="Impact"
-                        fontWeight="bold"
-                        fontSize={(word) => Math.log2(word.value + 1) * 60 + 40}
-                        spiral="archimedean"
-                        padding={15}
-                        random={() => 0.5}
-                        fill={(d: any, i: number) => COLORS[i % COLORS.length]}
-                    />
+                    <div className="flex flex-wrap justify-center items-center gap-6 max-w-5xl content-center max-h-full overflow-hidden">
+                        {textData.map((w, i) => {
+                            const size = Math.min(Math.max((Math.pow(1.5, w.value) * 20), 24), 140)
+                            return (
+                                <motion.span
+                                    key={w.text}
+                                    initial={{ scale: 0, opacity: 0 }}
+                                    animate={{ scale: 1, opacity: 1 }}
+                                    transition={{ type: "spring", stiffness: 100, delay: i * 0.05 }}
+                                    className="font-black tracking-tighter drop-shadow-xl"
+                                    style={{
+                                        fontSize: `${size}px`,
+                                        color: COLORS[i % COLORS.length],
+                                        opacity: Math.min(0.5 + (w.value * 0.2), 1),
+                                        padding: '4px 8px',
+                                        backgroundColor: 'rgba(255,255,255,0.05)',
+                                        borderRadius: '12px'
+                                    }}
+                                >
+                                    {w.text}
+                                </motion.span>
+                            )
+                        })}
+                    </div>
                 ) : (
                     <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="text-white/40 text-4xl font-black tracking-wider uppercase flex flex-col gap-6 items-center">
                         <Users className="w-20 h-20 opacity-50" />
@@ -391,28 +450,57 @@ export default function PresenterView({ code }: { code: string }) {
         const qResponses = responses.filter(r => r.question_id === activeQuestion?.id)
 
         return (
-            <div className="w-full flex-1 flex flex-col items-center justify-start p-8 overflow-y-auto custom-scrollbar">
+            <div className="w-full flex-1 flex flex-col items-center justify-start p-8 overflow-y-auto custom-scrollbar relative">
+                {focusedQA && (
+                    <div className="fixed inset-0 bg-slate-950/95 z-[100] flex flex-col items-center justify-center p-8 backdrop-blur-md">
+                        {qResponses.find(r => r.id === focusedQA) && (
+                            <div className="bg-slate-800 p-12 rounded-[2rem] shadow-[0_0_100px_rgba(0,0,0,0.8)] max-w-4xl text-center flex flex-col items-center gap-8 border border-white/10 w-[90%]">
+                                <MessageSquare className="w-20 h-20 text-indigo-400 opacity-50" />
+                                <p className="text-3xl font-black text-white leading-relaxed">
+                                    "{qResponses.find(r => r.id === focusedQA)?.answer}"
+                                </p>
+                                <div className="flex gap-4 mt-4">
+                                    <button 
+                                        onClick={() => createTruthOrLiePoll(activeQuestion!.title, qResponses.find(r => r.id === focusedQA)?.answer || '')}
+                                        className="bg-fuchsia-600 hover:bg-fuchsia-500 text-white font-bold py-3 px-6 rounded-xl transition"
+                                    >
+                                        Start Truth or Lie Poll
+                                    </button>
+                                    <button 
+                                        onClick={() => broadcastFocus(null)}
+                                        className="bg-slate-600 hover:bg-slate-500 text-white font-bold py-3 px-6 rounded-xl transition"
+                                    >
+                                        Close
+                                    </button>
+                                </div>
+                            </div>
+                        )}
+                    </div>
+                )}
+                
                 {qResponses.length > 0 ? (
-                    <div className="columns-1 md:columns-2 lg:columns-3 gap-8 w-full max-w-[1600px] pt-8">
+                    <div className="columns-2 md:columns-3 gap-6 w-full pt-4">
                         <AnimatePresence>
                             {qResponses.map((r, i) => (
                                 <motion.div
                                     key={r.id}
                                     initial={{ opacity: 0, scale: 0.8, y: 20 }}
                                     animate={{ opacity: 1, scale: 1, y: 0 }}
+                                    onClick={() => broadcastFocus(r.id)}
                                     transition={{ delay: i * 0.05, type: "spring" }}
-                                    className="break-inside-avoid mb-8 bg-white/10 backdrop-blur-md border border-white/20 p-8 rounded-3xl shadow-xl shadow-black/20"
+                                    className={`break-inside-avoid mb-6 bg-slate-800 border border-slate-700 p-6 rounded-2xl shadow-xl hover:border-indigo-500 cursor-pointer transition ${focusedQA === r.id ? 'ring-2 ring-indigo-500' : ''}`}
                                 >
-                                    <MessageSquare className="w-8 h-8 text-indigo-400 mb-6 opacity-50" />
-                                    <p className="text-3xl font-bold text-white leading-tight">"{r.answer}"</p>
+                                    <MessageSquare className="w-6 h-6 text-indigo-400 mb-4 opacity-70" />
+                                    <p className="text-xl font-bold text-white leading-tight">"{r.answer}"</p>
                                 </motion.div>
                             ))}
                         </AnimatePresence>
                     </div>
                 ) : (
-                    <div className="flex-1 flex flex-col items-center justify-center text-white/40 mt-32">
-                        <MessageSquare className="w-32 h-32 mb-8 opacity-30" />
-                        <h2 className="text-5xl font-black">Awaiting Questions</h2>
+                    <div className="flex-1 flex flex-col items-center justify-center text-white/40 mt-16">
+                        <MessageSquare className="w-16 h-16 mb-4 opacity-30" />
+                        <h2 className="text-xl font-bold">Awaiting Questions</h2>
+                        <p className="text-sm opacity-60">Submissions will appear here</p>
                     </div>
                 )}
             </div>

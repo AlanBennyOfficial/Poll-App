@@ -1,17 +1,19 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { supabase } from '@/lib/supabase'
 import { motion, AnimatePresence } from 'framer-motion'
 import { Loader2, LayoutDashboard, QrCode, Play, Type, Image as ImageIcon, MessageSquare, Plus, X, MonitorPlay, BarChart } from 'lucide-react'
-import type { Session, Question, QuestionType } from '@/lib/types'
+import type { Session, Question, QuestionType, Response } from '@/lib/types'
 
 export default function DashboardView({ code }: { code: string }) {
     const [session, setSession] = useState<Session | null>(null)
     const [questions, setQuestions] = useState<Question[]>([])
+    const [responses, setResponses] = useState<Response[]>([])
     const [activeQuestion, setActiveQuestion] = useState<Question | null>(null)
     const [loading, setLoading] = useState(true)
     const [chartType, setChartType] = useState<'bar' | 'pie' | 'dot'>('bar')
+    const [focusedQA, setFocusedQA] = useState<string | null>(null)
 
     // Slide Editor State
     const [isCreatingSlide, setIsCreatingSlide] = useState(false)
@@ -20,6 +22,12 @@ export default function DashboardView({ code }: { code: string }) {
     const [newSlideTitle, setNewSlideTitle] = useState('')
     const [newSlideOptions, setNewSlideOptions] = useState('')
     const [isSavingSlide, setIsSavingSlide] = useState(false)
+
+    const questionsRef = useRef<Question[]>([])
+
+    useEffect(() => {
+        questionsRef.current = questions
+    }, [questions])
 
     useEffect(() => {
         const fetchSessionData = async () => {
@@ -46,6 +54,13 @@ export default function DashboardView({ code }: { code: string }) {
                         if (active) setActiveQuestion(active as Question)
                     }
                 }
+
+                const { data: rData } = await supabase
+                    .from('responses')
+                    .select('*')
+                    .eq('session_id', sessionData.id)
+
+                if (rData) setResponses(rData as Response[])
             }
             setLoading(false)
         }
@@ -78,13 +93,30 @@ export default function DashboardView({ code }: { code: string }) {
         window.addEventListener('keydown', handleKeyDown);
 
         const sessionSub = supabase
-            .channel('public:sessions-dash')
+            .channel('public:sessions')
             .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'sessions' }, (payload) => {
                 if (payload.new.id === session.id) {
                     setSession(payload.new as Session)
-                    const active = questions.find(q => q.id === payload.new.active_question_id)
-                    if (active) setActiveQuestion(active)
+                    const activeQ = questionsRef.current.find(q => q.id === payload.new.active_question_id)
+                    if (activeQ) setActiveQuestion(activeQ)
+                    else if (!payload.new.active_question_id) setActiveQuestion(null)
                 }
+            })
+            .subscribe()
+
+        const responseSub = supabase
+            .channel('public:responses-dashboard')
+            .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'responses' }, (payload) => {
+                if (payload.new.session_id === session.id) {
+                    setResponses(prev => [...prev, payload.new as Response])
+                }
+            })
+            .subscribe()
+
+        const focusSub = supabase
+            .channel(`qa_focus-${session.id}`)
+            .on('broadcast', { event: 'focus' }, (payload) => {
+                setFocusedQA(payload.payload.responseId)
             })
             .subscribe()
 
@@ -99,10 +131,12 @@ export default function DashboardView({ code }: { code: string }) {
 
         return () => {
             window.removeEventListener('keydown', handleKeyDown);
-            supabase.removeChannel(sessionSub)
             supabase.removeChannel(questionsSub)
+            supabase.removeChannel(sessionSub)
+            supabase.removeChannel(responseSub)
+            supabase.removeChannel(focusSub)
         }
-    }, [session, questions, activeQuestion, isCreatingSlide])
+    }, [session, activeQuestion, isCreatingSlide])
 
     const activateQuestion = async (q: Question) => {
         if (!session) return
@@ -134,7 +168,6 @@ export default function DashboardView({ code }: { code: string }) {
                 setNewSlideTitle('')
                 setNewSlideOptions('')
                 setQuestions(prev => prev.map(q => q.id === updatedQ.id ? updatedQ as Question : q))
-                // optionally update active selection
                 if (activeQuestion?.id === updatedQ.id) setActiveQuestion(updatedQ as Question)
             }
             setIsSavingSlide(false)
@@ -158,6 +191,38 @@ export default function DashboardView({ code }: { code: string }) {
             }
         }
         setIsSavingSlide(false)
+    }
+
+    const broadcastFocus = async (responseId: string | null) => {
+        if (!session) return;
+        setFocusedQA(responseId);
+        const channel = supabase.channel(`qa_focus-${session.id}`)
+        await channel.send({
+            type: 'broadcast',
+            event: 'focus',
+            payload: { responseId }
+        })
+    }
+
+    const createTruthOrLiePoll = async (currentQuestionTitle: string, questionAnswer: string) => {
+        if (!session) return;
+        setIsSavingSlide(true);
+        broadcastFocus(null);
+        
+        const title = `"${Math.max(questionAnswer.length, 0) > 30 ? questionAnswer.slice(0, 30) + '...' : questionAnswer}" - Truth or Lie?`
+        
+        const { data, error } = await supabase.from('questions').insert({
+            session_id: session.id,
+            title,
+            type: 'poll',
+            options: ['Truth', 'Lie'],
+            is_active: true
+        }).select().single()
+
+        if (data) {
+            activateQuestion(data as Question)
+        }
+        setIsSavingSlide(false);
     }
 
     const openEditModal = (q: Question) => {
@@ -449,6 +514,60 @@ export default function DashboardView({ code }: { code: string }) {
                                                 <button onClick={() => toggleChartType('dot')} className={`px-6 py-3 rounded-xl font-bold transition-all ${chartType === 'dot' ? 'bg-indigo-500 text-white shadow-lg' : 'bg-white/5 text-white/50 hover:bg-white/10 hover:text-white'}`}>Dot Chart</button>
                                             </div>
                                         </div>
+                                    </div>
+                                )}
+
+                                {activeQuestion.type === 'q_and_a' && (
+                                    <div className="bg-slate-900 border border-white/10 p-4 rounded-3xl mt-4 w-full h-auto min-h-[400px] flex flex-col items-center justify-start overflow-y-auto custom-scrollbar relative">
+                                        {focusedQA && (
+                                            <div className="fixed inset-0 z-[100] bg-slate-950/95 flex flex-col items-center justify-center p-8 backdrop-blur-md">
+                                                {responses.filter(r => r.question_id === activeQuestion.id).find(r => r.id === focusedQA) && (
+                                                    <div className="bg-slate-800 p-12 rounded-[2rem] shadow-[0_0_100px_rgba(0,0,0,0.8)] max-w-4xl text-center flex flex-col items-center gap-8 border border-white/10 w-[90%]">
+                                                        <MessageSquare className="w-20 h-20 text-indigo-400 opacity-50" />
+                                                        <p className="text-3xl font-black text-white leading-relaxed">
+                                                            "{responses.filter(r => r.question_id === activeQuestion.id).find(r => r.id === focusedQA)?.answer}"
+                                                        </p>
+                                                        <div className="flex gap-4 mt-6">
+                                                            <button 
+                                                                onClick={() => createTruthOrLiePoll(activeQuestion.title, responses.filter(r => r.question_id === activeQuestion.id).find(r => r.id === focusedQA)?.answer || '')}
+                                                                className="bg-fuchsia-600 hover:bg-fuchsia-500 text-white font-bold py-4 px-8 rounded-xl transition text-xl"
+                                                            >
+                                                                Start Truth or Lie Poll
+                                                            </button>
+                                                            <button 
+                                                                onClick={() => broadcastFocus(null)}
+                                                                className="bg-slate-600 hover:bg-slate-500 text-white font-bold py-4 px-8 rounded-xl transition text-xl"
+                                                            >
+                                                                Close
+                                                            </button>
+                                                        </div>
+                                                    </div>
+                                                )}
+                                            </div>
+                                        )}
+                                        {responses.filter(r => r.question_id === activeQuestion.id).length > 0 ? (
+                                            <div className="columns-2 gap-4 w-full pt-2">
+                                                <AnimatePresence>
+                                                    {responses.filter(r => r.question_id === activeQuestion.id).map((r, i) => (
+                                                        <motion.div
+                                                            key={r.id}
+                                                            initial={{ opacity: 0, scale: 0.8, y: 20 }}
+                                                            animate={{ opacity: 1, scale: 1, y: 0 }}
+                                                            onClick={() => broadcastFocus(r.id)}
+                                                            className={`break-inside-avoid mb-4 bg-slate-800 border p-4 text-left rounded-2xl shadow-md hover:border-indigo-500 cursor-pointer transition ${focusedQA === r.id ? 'border-indigo-400 ring-2 ring-indigo-500' : 'border-slate-700'}`}
+                                                        >
+                                                            <MessageSquare className="w-5 h-5 text-indigo-400 mb-2 opacity-70" />
+                                                            <p className="text-lg font-bold text-white leading-tight">"{r.answer}"</p>
+                                                        </motion.div>
+                                                    ))}
+                                                </AnimatePresence>
+                                            </div>
+                                        ) : (
+                                            <div className="flex-1 flex flex-col items-center justify-center text-white/40 mt-16">
+                                                <MessageSquare className="w-16 h-16 mb-4 opacity-30" />
+                                                <h2 className="text-xl font-bold">Awaiting Questions</h2>
+                                            </div>
+                                        )}
                                     </div>
                                 )}
 

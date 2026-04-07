@@ -5,7 +5,8 @@ import { supabase } from '@/lib/supabase'
 import { motion, AnimatePresence } from 'framer-motion'
 import { Loader2, Send, Info, Image as ImageIcon, CheckCircle2 } from 'lucide-react'
 import type { Session, Question, Response } from '@/lib/types'
-import WordCloud from 'react-d3-cloud'
+import dynamic from 'next/dynamic'
+const WordCloud = dynamic(() => import('react-d3-cloud'), { ssr: false })
 
 const REACTIONS = ['❤️', '🔥', '👏', '😂']
 const COLORS = ['#8b5cf6', '#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#ec4899']
@@ -68,6 +69,17 @@ export default function AudienceView({ code }: { code: string }) {
     useEffect(() => {
         if (!session) return
 
+        const checkVotedStatus = (questionId: string) => {
+            if (typeof window !== 'undefined') {
+                const voted = JSON.parse(localStorage.getItem('voted_questions') || '[]')
+                if (voted.includes(questionId)) {
+                    setSubmitted(true)
+                } else {
+                    setSubmitted(false)
+                }
+            }
+        }
+
         const sessionSub = supabase
             .channel('public:sessions')
             .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'sessions' }, (payload) => {
@@ -80,13 +92,13 @@ export default function AudienceView({ code }: { code: string }) {
                             if (data) {
                                 setQuestions(prev => [...prev, data as Question])
                                 setQuestion(data as Question)
-                                setSubmitted(false)
+                                checkVotedStatus(data.id)
                                 setTextInput('')
                             }
                         })
                     } else if (activeQ && activeQ.id !== questionRef.current?.id) {
                         setQuestion(activeQ)
-                        setSubmitted(false)
+                        checkVotedStatus(activeQ.id)
                         setTextInput('')
                     } else if (!payload.new.active_question_id) {
                         setQuestion(null)
@@ -103,6 +115,11 @@ export default function AudienceView({ code }: { code: string }) {
                 }
             })
             .subscribe()
+
+        // Check voted status for initial load
+        if (session.active_question_id) {
+            checkVotedStatus(session.active_question_id)
+        }
 
         return () => {
             supabase.removeChannel(sessionSub)
@@ -121,6 +138,11 @@ export default function AudienceView({ code }: { code: string }) {
         })
 
         if (question.type !== 'q_and_a') {
+            if (typeof window !== 'undefined') {
+                const voted = JSON.parse(localStorage.getItem('voted_questions') || '[]')
+                voted.push(question.id)
+                localStorage.setItem('voted_questions', JSON.stringify(voted))
+            }
             setSubmitted(true)
         } else {
             setTextInput('')
