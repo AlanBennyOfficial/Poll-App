@@ -3,11 +3,10 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import { supabase } from '@/lib/supabase'
 import { motion, AnimatePresence } from 'framer-motion'
-import { Loader2, Users, LayoutDashboard, MessageSquare } from 'lucide-react'
+import { Loader2, Users, MessageSquare } from 'lucide-react'
 import type { Session, Question, Response } from '@/lib/types'
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, PieChart, Pie, Cell } from 'recharts'
 import Confetti from 'react-confetti'
-import { QRCodeSVG } from 'qrcode.react'
 import { getLocalIp } from '@/app/actions'
 
 const COLORS = ['#8b5cf6', '#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#ec4899']
@@ -20,8 +19,6 @@ const DOT_SPACING = DOT_RADIUS * 2 + DOT_GAP
 const MAX_VISIBLE_REACTIONS = 30
 // How long each reaction lives on screen (ms)
 const REACTION_LIFETIME = 4000
-// Minimum interval between processing batched reactions (ms)
-const REACTION_BATCH_INTERVAL = 100
 // Response batching interval (ms) — batch DB inserts into one state update
 const RESPONSE_BATCH_INTERVAL = 200
 
@@ -106,30 +103,15 @@ function DotClusterChart({ options, counts, colors }: { options: string[], count
     )
 }
 
-// Lightweight emoji float — uses CSS animation instead of Framer Motion
+// Lightweight emoji float — optimized with direct DOM nodes
 const reactionKeyframes = `
-@keyframes floatUp {
-    0% { opacity: 0; transform: translateY(0) scale(0.5); }
-    10% { opacity: 1; transform: translateY(-10vh) scale(1.2); }
-    50% { opacity: 1; transform: translateY(-50vh) scale(1); }
-    100% { opacity: 0; transform: translateY(-120vh) scale(1); }
+@keyframes floatUpRight {
+    0% { opacity: 0; transform: translateY(0) translateX(0) scale(0.5) rotate(0deg); }
+    10% { opacity: 1; transform: translateY(-5vh) translateX(var(--drift)) scale(1.2) rotate(var(--rot)); }
+    50% { opacity: 1; transform: translateY(-25vh) translateX(calc(var(--drift) * 2)) scale(1) rotate(calc(var(--rot) * 2)); }
+    100% { opacity: 0; transform: translateY(-50vh) translateX(calc(var(--drift) * 3)) scale(1) rotate(calc(var(--rot) * 3)); }
 }
 `;
-
-function FloatingReaction({ emoji, x, duration }: { emoji: string; x: number; duration: number }) {
-    return (
-        <div
-            className="fixed bottom-0 text-[10rem] md:text-[15rem] pointer-events-none z-[100] drop-shadow-2xl"
-            style={{
-                left: `${x}%`,
-                animation: `floatUp ${duration}ms ease-out forwards`,
-                willChange: 'transform, opacity',
-            }}
-        >
-            {emoji}
-        </div>
-    )
-}
 
 export default function ProjectorView({ code }: { code: string }) {
     const [session, setSession] = useState<Session | null>(null)
@@ -140,8 +122,6 @@ export default function ProjectorView({ code }: { code: string }) {
     const [chartType, setChartType] = useState<'bar' | 'pie' | 'dot'>('bar')
     const [showConfetti, setShowConfetti] = useState(false)
     const [windowSize, setWindowSize] = useState({ width: 0, height: 0 })
-    const [reactions, setReactions] = useState<{ id: number, emoji: string, x: number }[]>([])
-    const [localIp, setLocalIp] = useState<string>('')
     const [showUi, setShowUi] = useState(true)
     const [focusedQA, setFocusedQA] = useState<string | null>(null)
 
@@ -155,72 +135,54 @@ export default function ProjectorView({ code }: { code: string }) {
     useEffect(() => { activeQuestionRef.current = activeQuestion }, [activeQuestion])
     useEffect(() => { sessionRef.current = session }, [session])
 
-    // ── Reaction batching system ──
-    // Incoming reactions are queued and flushed at a controlled rate
+    // ── Optimized Reaction System (No React State) ──
+    // Incoming reactions are queued and flushed at a controlled rate directly to the DOM
     const reactionQueueRef = useRef<{ emoji: string }[]>([])
-    const reactionIdRef = useRef(0)
     const reactionTimerRef = useRef<ReturnType<typeof setInterval> | null>(null)
 
-    // Start the reaction flush interval once
     useEffect(() => {
+        // High frequency flush to DOM directly, totally avoiding React re-renders for emojis
         reactionTimerRef.current = setInterval(() => {
             if (reactionQueueRef.current.length === 0) return
+            
+            const container = document.getElementById('reactions-container')
+            if (!container) return
 
-            // Take up to 3 reactions per tick to smooth out bursts
-            const batch = reactionQueueRef.current.splice(0, 3)
+            // Process up to 5 reactions per tick to avoid DOM congestion
+            const batch = reactionQueueRef.current.splice(0, 5)
 
-            setReactions(prev => {
-                const now = Date.now()
-                const newItems = batch.map(item => ({
-                    id: reactionIdRef.current++,
-                    emoji: item.emoji,
-                    x: Math.random() * 80 + 10,
-                    _born: now,
-                }))
-
-                // Combine, cap at MAX_VISIBLE_REACTIONS (keep newest)
-                const combined = [...prev, ...newItems]
-                if (combined.length > MAX_VISIBLE_REACTIONS) {
-                    return combined.slice(combined.length - MAX_VISIBLE_REACTIONS)
+            batch.forEach(item => {
+                // Limit max visible DOM nodes without triggering re-renders
+                if (container.childElementCount > MAX_VISIBLE_REACTIONS) {
+                    container.removeChild(container.firstElementChild!)
                 }
-                return combined
+
+                const el = document.createElement('div')
+                el.innerText = item.emoji
+                // Give it a random drift and rotation
+                const drift = (Math.random() - 0.5) * 100 // pixels
+                const rot = (Math.random() - 0.5) * 60 // degrees
+                
+                el.className = 'absolute bottom-0 right-0 text-[4rem] md:text-[5rem] drop-shadow-[0_0_15px_rgba(0,0,0,0.3)] pointer-events-none z-[100]'
+                el.style.setProperty('--drift', `${drift}px`)
+                el.style.setProperty('--rot', `${rot}deg`)
+                el.style.animation = `floatUpRight ${REACTION_LIFETIME}ms ease-out forwards`
+                el.style.willChange = 'transform, opacity'
+
+                container.appendChild(el)
+
+                setTimeout(() => {
+                    if (container.contains(el)) {
+                        container.removeChild(el)
+                    }
+                }, REACTION_LIFETIME)
             })
-        }, REACTION_BATCH_INTERVAL)
+        }, 50) // Very fast flush, bypassing React entirely
 
         return () => {
             if (reactionTimerRef.current) clearInterval(reactionTimerRef.current)
         }
     }, [])
-
-    // Clean up expired reactions periodically
-    useEffect(() => {
-        const cleanup = setInterval(() => {
-            setReactions(prev => {
-                if (prev.length === 0) return prev
-                // Just remove oldest ones that have been around longer than REACTION_LIFETIME
-                // Since we don't store birth time in state, use a simpler approach:
-                // remove the oldest entries if we're at capacity
-                return prev.slice(-MAX_VISIBLE_REACTIONS)
-            })
-        }, REACTION_LIFETIME)
-
-        return () => clearInterval(cleanup)
-    }, [])
-
-    // Auto-remove each reaction after its lifetime
-    useEffect(() => {
-        if (reactions.length === 0) return
-
-        const timers = reactions.map(r => {
-            return setTimeout(() => {
-                setReactions(prev => prev.filter(item => item.id !== r.id))
-            }, REACTION_LIFETIME)
-        })
-
-        return () => timers.forEach(t => clearTimeout(t))
-        // Only set timers for newly added reactions — depend on length to avoid infinite loop
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [reactions.length])
 
     // ── Response batching system ──
     const responseBatchRef = useRef<Response[]>([])
@@ -239,10 +201,6 @@ export default function ProjectorView({ code }: { code: string }) {
         if (responseFlushTimerRef.current) clearTimeout(responseFlushTimerRef.current)
         responseFlushTimerRef.current = setTimeout(flushResponses, RESPONSE_BATCH_INTERVAL)
     }, [flushResponses])
-
-    useEffect(() => {
-        getLocalIp().then(ip => setLocalIp(ip));
-    }, [])
 
     useEffect(() => {
         setWindowSize({ width: window.innerWidth, height: window.innerHeight })
@@ -392,7 +350,7 @@ export default function ProjectorView({ code }: { code: string }) {
         
         const title = `"${Math.max(questionAnswer.length, 0) > 30 ? questionAnswer.slice(0, 30) + '...' : questionAnswer}" - Truth or Lie?`
         
-        const { data, error } = await supabase.from('questions').insert({
+        const { data } = await supabase.from('questions').insert({
             session_id: session.id,
             title,
             type: 'poll',
@@ -690,7 +648,7 @@ export default function ProjectorView({ code }: { code: string }) {
                         <div className="bg-white/10 p-16 rounded-[4rem] border border-white/20 shadow-[0_0_150px_rgba(255,255,255,0.15)] flex flex-col items-center max-w-[80%] pointer-events-auto">
                             <MessageSquare className="w-[8vw] h-[8vw] text-indigo-400 mb-8 opacity-80 drop-shadow-lg" />
                             <p className="text-[5vw] font-black text-white leading-tight text-center tracking-tight drop-shadow-2xl">
-                                "{focusedR.answer}"
+                                &quot;{focusedR.answer}&quot;
                             </p>
                             <div className="flex gap-8 mt-12">
                                 <button 
@@ -759,7 +717,6 @@ export default function ProjectorView({ code }: { code: string }) {
     }
 
     const displayHost = "poll-app-livid.vercel.app";
-    const joinUrl = `http://${displayHost}`;
 
     return (
         <div className="min-h-screen bg-black flex overflow-hidden fixed inset-0">
@@ -768,10 +725,8 @@ export default function ProjectorView({ code }: { code: string }) {
 
             {showConfetti && <Confetti width={windowSize.width} height={windowSize.height} recycle={true} numberOfPieces={800} gravity={0.15} />}
 
-            {/* Floating Emojis — lightweight CSS animations, capped count */}
-            {reactions.map(r => (
-                <FloatingReaction key={r.id} emoji={r.emoji} x={r.x} duration={REACTION_LIFETIME} />
-            ))}
+            {/* Reactions Container - Replaces Floating Emojis */}
+            <div id="reactions-container" className="absolute bottom-32 right-[4rem] md:right-[6rem] z-[100] pointer-events-none w-1 h-1" />
 
             <div className="absolute top-0 left-0 w-full h-full bg-gradient-to-br from-indigo-950 via-purple-900 to-black z-0 opacity-80" />
 

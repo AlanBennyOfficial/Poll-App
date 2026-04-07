@@ -3,7 +3,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { supabase } from '@/lib/supabase'
 import { motion, AnimatePresence } from 'framer-motion'
-import { Loader2, LayoutDashboard, QrCode, Play, Type, Image as ImageIcon, MessageSquare, Plus, X, MonitorPlay, BarChart } from 'lucide-react'
+import { Loader2, LayoutDashboard, Play, Type, Image as ImageIcon, MessageSquare, Plus, X, MonitorPlay, BarChart } from 'lucide-react'
 import type { Session, Question, QuestionType, Response } from '@/lib/types'
 
 export default function DashboardView({ code }: { code: string }) {
@@ -213,7 +213,7 @@ export default function DashboardView({ code }: { code: string }) {
         
         const title = `"${Math.max(questionAnswer.length, 0) > 30 ? questionAnswer.slice(0, 30) + '...' : questionAnswer}" - Truth or Lie?`
         
-        const { data, error } = await supabase.from('questions').insert({
+        const { data } = await supabase.from('questions').insert({
             session_id: session.id,
             title,
             type: 'poll',
@@ -552,7 +552,7 @@ export default function DashboardView({ code }: { code: string }) {
                                                     <div className="bg-slate-800 p-12 rounded-[2rem] shadow-[0_0_100px_rgba(0,0,0,0.8)] max-w-4xl text-center flex flex-col items-center gap-8 border border-white/10 w-[90%]">
                                                         <MessageSquare className="w-20 h-20 text-indigo-400 opacity-50" />
                                                         <p className="text-3xl font-black text-white leading-relaxed">
-                                                            "{responses.filter(r => r.question_id === activeQuestion.id).find(r => r.id === focusedQA)?.answer}"
+                                                            &quot;{responses.filter(r => r.question_id === activeQuestion.id).find(r => r.id === focusedQA)?.answer}&quot;
                                                         </p>
                                                         <div className="flex gap-4 mt-6">
                                                             <button 
@@ -575,7 +575,7 @@ export default function DashboardView({ code }: { code: string }) {
                                         {responses.filter(r => r.question_id === activeQuestion.id).length > 0 ? (
                                             <div className="columns-2 gap-4 w-full pt-2">
                                                 <AnimatePresence>
-                                                    {responses.filter(r => r.question_id === activeQuestion.id).map((r, i) => (
+                                                    {responses.filter(r => r.question_id === activeQuestion.id).map((r) => (
                                                         <motion.div
                                                             key={r.id}
                                                             initial={{ opacity: 0, scale: 0.8, y: 20 }}
@@ -584,7 +584,7 @@ export default function DashboardView({ code }: { code: string }) {
                                                             className={`break-inside-avoid mb-4 bg-slate-800 border p-4 text-left rounded-2xl shadow-md hover:border-indigo-500 cursor-pointer transition ${focusedQA === r.id ? 'border-indigo-400 ring-2 ring-indigo-500' : 'border-slate-700'}`}
                                                         >
                                                             <MessageSquare className="w-5 h-5 text-indigo-400 mb-2 opacity-70" />
-                                                            <p className="text-lg font-bold text-white leading-tight">"{r.answer}"</p>
+                                                            <p className="text-lg font-bold text-white leading-tight">&quot;{r.answer}&quot;</p>
                                                         </motion.div>
                                                     ))}
                                                 </AnimatePresence>

@@ -3,7 +3,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { supabase } from '@/lib/supabase'
 import { motion, AnimatePresence } from 'framer-motion'
-import { Loader2, Send, Info, Image as ImageIcon, CheckCircle2 } from 'lucide-react'
+import { Send, Info, Image as ImageIcon, CheckCircle2 } from 'lucide-react'
 import type { Session, Question, Response } from '@/lib/types'
 import dynamic from 'next/dynamic'
 const WordCloud = dynamic(() => import('react-d3-cloud'), { ssr: false })
