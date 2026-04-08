@@ -16,7 +16,7 @@ const geistMono = Geist_Mono({
 
 export const metadata: Metadata = {
   title: "Farewell '26",
-  description: "Adios, Amigos 2.0! | Build with ❤️ 1st & 2nd Year BCA",
+  description: "Adios, Amigos 2.0! | Build with ❤️ 1st & 2nd Year BCA & BBA",
 };
 
 export default function RootLayout({
