@@ -378,13 +378,13 @@ export default function AudienceView({ code }: { code: string }) {
                         ))}
                     </div>
                     <div className="text-slate-500 font-medium text-xs md:text-sm tracking-widest opacity-80 text-center pointer-events-none">
-                        Build with ❤️ 1st & 2nd Year BCA
+                        Build with ❤️ 1st & 2nd Year BCA & BBA
                     </div>
                 </div>
             ) : (
                 <div className="fixed bottom-4 left-0 w-full flex justify-center z-50 pointer-events-none">
                     <div className="text-slate-500 font-medium text-xs md:text-sm tracking-widest opacity-80 text-center">
-                        Build with ❤️ 1st & 2nd Year BCA
+                        Build with ❤️ 1st & 2nd Year BCA & BBA
                     </div>
                 </div>
             )}
