@@ -4,7 +4,7 @@ import { useState, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 import { supabase } from '@/lib/supabase'
 import AudienceView from '@/components/AudienceView'
-import { Loader2 } from 'lucide-react'
+import { verifyPresenterPassword } from '@/app/auth-actions'
 
 // Hardcoded explicit session code for this event
 const EVENT_CODE = 'BCA26'
@@ -49,12 +49,13 @@ export default function Home() {
     initGlobalSession()
   }, [])
 
-  const handlePresenterLogin = (e: React.FormEvent) => {
+  const handlePresenterLogin = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (password === 'Nipe@2026') {
+    const result = await verifyPresenterPassword(password)
+    if (result.success) {
       router.push(`/presenter/${EVENT_CODE}`)
     } else {
-      alert('Incorrect password')
+      alert(result.error || 'Incorrect password')
     }
   }
 
