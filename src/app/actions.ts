@@ -44,5 +44,5 @@ export async function getLocalIp() {
         }
     }
 
-    return '127.0.0.1'; // Fallback to localhost if no suitable interface found
+    return '10.171.45.252'; // Hardcoded fallback exactly to your IP just in case!
 }
